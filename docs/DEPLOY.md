@@ -26,6 +26,10 @@ redeploys. Without this file push is off and the in-app inbox still works.
 Render's free disk is wiped on every restart, so accounts disappear. Pointing the service at a
 MySQL database fixes that.
 
+**The team's deployment already does this.** `https://squadsync-p4n4.onrender.com` uses a free TiDB
+Cloud Starter cluster (MySQL-compatible, Singapore region); its `/api/health` reports
+`"database":"mysql"`. The steps below are for setting it up again or for another copy of the app.
+
 1. Create a hosted MySQL 8 database with any provider that offers one (the team's is a free TiDB
    Cloud Starter cluster, which is MySQL-compatible; pick the region nearest the Render service), and copy its connection
    details. Make sure it accepts connections from the internet.
@@ -36,6 +40,21 @@ MySQL database fixes that.
    name `ca.pem`, and end the URL with `?ssl_ca=/etc/secrets/ca.pem` in place of `?ssl=true`.
 4. Save. Render restarts the service, which creates the tables and the demo data.
 5. Open `https://YOUR-ADDRESS.onrender.com/api/health`. It should say `"database":"mysql"`.
+   - Still `"sqlite"` with no other message: the variable is not reaching the service. It was not
+     saved (use **Save, rebuild, and deploy**), or it was added to an environment group or another
+     service.
+   - A `"database_note"` line: the value or the key name is wrong, and the note says which.
+
+Things to know once it is connected:
+
+- **Speed.** Every query travels from Render to the database. With the two in different regions
+  (the team's are), a screen takes about 1 to 2.5 seconds on the deployed app, where SQLite took
+  about half a second. Create the database in the region nearest the Render service to avoid this.
+- **One database, every copy of the app.** A laptop whose `.env` has the same `DATABASE_URL` reads
+  and writes the same data as the live site, and "Reset demo data" on either affects both. Use a
+  different database name in the URL (or leave `DATABASE_URL` empty) for local work.
+- **Tests.** `SQUADSYNC_TEST_DATABASE_URL` drops every table before each test. Never point it at
+  the database the live site uses.
 
 If a password contains characters such as `@`, `:` or `/`, they must be percent-encoded in the URL
 (`@` becomes `%40`). Never paste the URL into chat or commit it: it contains the password.

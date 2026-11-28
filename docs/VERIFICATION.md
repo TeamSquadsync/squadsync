@@ -177,10 +177,20 @@ whole server; idle connections were closed by the host, so the next request wait
 to reconnect (the server now refreshes its idle connections every 30 seconds).
 
 Measured from the laptop: about 0.1 s per query, 0.7 to 1.2 s for a typical screen request, about
-3.5 s to open a new connection. Not measured: the same from Render's servers.
+3.5 s to open a new connection. From Render's servers it is slower: see the next section.
 
-Not checked: the deployed Render service on the hosted database. It keeps using SQLite until a
-`DATABASE_URL` is added in Render.
+### Checked on the deployed app (Render + TiDB Cloud)
+
+| Check | Result |
+|---|---|
+| `https://squadsync-p4n4.onrender.com/api/health` | Reports `"database":"mysql"` |
+| `verify_phase1.py` against the deployed address (includes duplicate approval and the last-role race) | 12 of 12 |
+| Sign-in with an uppercase email, lowercase join code, the five demo projects | Pass |
+| Request times from the laptop to the deployed app | Sign-in about 1.6 s, profile and inbox about 1.1 s, project list about 1.5 s, join-code lookup 2.0 to 2.5 s (on SQLite these were about 0.5 s) |
+
+Not checked on the deployed app: the five browser suites (they were run against a local server on
+the same hosted database), the Android app after the switch, and data surviving a Render restart
+(it follows from the data being in TiDB, but nobody restarted the service to watch it).
 
 ## 🟡 Compiles only
 

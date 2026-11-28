@@ -154,6 +154,9 @@ Reset demo data: `POST /api/demo/reset` (or the button on the sign-in screen).
   `db_mysql.SCHEMA`. MySQL has no partial unique indexes: use a unique key with a nullable column.
 - Catch `integrity_errors()` from `db.py`, never `sqlite3.IntegrityError` directly.
 - All multi-step writes go through `tx()`, which allows one writer at a time on both databases.
+- The deployed Render service runs on MySQL (`DATABASE_URL` set in Render's dashboard, not in
+  `render.yaml`). The local `.env` points at the SAME database, so local actions and demo resets
+  change the live site's data. `/api/health` shows `database` and, if the URL was ignored, why.
 - Hosted database in use: TiDB Cloud Starter (MySQL-compatible). It compares text case-sensitively by
   default, so `email` and `join_code` carry `COLLATE utf8mb4_general_ci`; do the same for any new
   column that must ignore case. The write lock is named per database (`squadsync_write:<db>`).

@@ -49,7 +49,8 @@ Fill in every `[placeholder]` before presenting.
 
 Show the first diagram in `docs/ARCHITECTURE.md`.
 
-- **Three layers.** Native Android shell, shared web UI in a WebView, FastAPI backend with SQLite.
+- **Three layers.** Native Android shell, shared web UI in a WebView, FastAPI backend with a MySQL database
+  (hosted on TiDB Cloud for the deployed app; a SQLite file for local runs).
 - **Why hybrid.** Native code does what only a phone can do: biometrics, voice, camera, notifications,
   offline storage. The web layer carries the screens that change fastest, written once for phone and browser.
 - **One database.** Android and browser are two views of the same records, kept current by a live channel.

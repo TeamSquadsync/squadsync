@@ -24,8 +24,9 @@ Once a team exists, two more features keep it working:
   15 minutes before.
 
 **Live demo:** <https://squadsync-p4n4.onrender.com> (free hosting: the first visit after a quiet spell
-takes up to a minute to wake, and data resets to the demo accounts on restart) ·
-**Android app:** download `app-debug.apk` from the repository's
+takes up to a minute to wake). It runs on a hosted MySQL-compatible database (TiDB Cloud), so accounts
+and teams are kept across restarts; `/api/health` on that address reports `"database":"mysql"`. ·
+**Android app:** download `SquadSync.apk` from the repository's
 [Releases](https://github.com/TeamSquadsync/squadsync/releases/latest) page.
 
 More detail: [deploying and sharing the app](docs/DEPLOY.md) · [architecture and diagrams](docs/ARCHITECTURE.md) ·
