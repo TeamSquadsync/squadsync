@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Same tokens as web/styles.css so native screens and web content look like one app. -->
+<resources>
+    <color name="bg">#F4F6FB</color>
+    <color name="card">#FFFFFF</color>
+    <color name="ink">#172033</color>
+    <color name="muted">#5D6880</color>
+    <color name="line">#DDE3EE</color>
+    <color name="brand">#4338CA</color>
+    <color name="on_brand">#FFFFFF</color>
+    <color name="bad">#B42318</color>
+    <color name="launcher_bg">#4338CA</color>
+</resources>

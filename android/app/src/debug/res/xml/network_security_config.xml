@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DEBUG BUILDS ONLY. This file replaces the one in src/main so the app can reach a laptop
+     backend over plain http (emulator 10.0.2.2 or a LAN address). It is not part of release builds. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

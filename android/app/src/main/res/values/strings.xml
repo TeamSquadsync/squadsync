@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SquadSync</string>
+    <string name="tagline">Find teammates whose skills and hours actually fit.</string>
+
+    <string name="email">Email</string>
+    <string name="password">Password</string>
+    <string name="your_name">Your name</string>
+    <string name="sign_in">Sign in</string>
+    <string name="create_account">Create account</string>
+    <string name="switch_to_register">Create an account</string>
+    <string name="switch_to_sign_in">I already have an account</string>
+    <string name="server_address">Server address</string>
+    <string name="server_help_debug">Emulator: http://10.0.2.2:8000. Physical phone: your laptop\'s Wi-Fi address, for example http://192.168.1.23:8000 (phone and laptop on the same network). Leave empty to use the built-in address.</string>
+    <string name="server_help_release">Must start with https://. Leave empty to use the built-in address.</string>
+    <string name="demo_hint">Demo captain: aarav@squadsync.demo · password demo1234</string>
+    <string name="use_demo">Fill demo captain</string>
+
+    <string name="menu_profile">Profile &amp; settings</string>
+    <string name="menu_theme">Switch light / dark</string>
+    <string name="menu_lock">Lock now</string>
+    <string name="menu_reload">Reload</string>
+    <string name="menu_sign_out">Sign out</string>
+
+    <string name="locked_title">SquadSync is locked</string>
+    <string name="locked_body">Unlock with your fingerprint or face to continue.</string>
+    <string name="unlock">Unlock</string>
+    <string name="use_password">Sign in with password instead</string>
+    <string name="cant_reach_title">Can\'t reach the SquadSync server</string>
+    <string name="retry">Try again</string>
+    <string name="change_server">Sign out and change server</string>
+
+    <string name="profile_title">Profile &amp; settings</string>
+    <string name="profile_intro">One profile, shared with the web. Captains are matched against exactly what you enter here.</string>
+    <string name="skills">Skills (comma separated)</string>
+    <string name="preferred_roles">Preferred roles (comma separated)</string>
+    <string name="experience">Project experience</string>
+    <string name="availability">When you are available (India Standard Time)</string>
+    <string name="add_time">Add a time</string>
+    <string name="remove">Remove</string>
+    <string name="save_profile">Save profile</string>
+    <string name="settings">Settings on this phone</string>
+    <string name="dark_theme">Dark theme</string>
+    <string name="biometric_unlock">Unlock with fingerprint or face</string>
+    <string name="enroll_biometrics">Set up fingerprint or face</string>
+    <string name="day">Day</string>
+    <string name="from_time">From</string>
+    <string name="to_time">To</string>
+</resources>

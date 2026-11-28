@@ -44,6 +44,33 @@ backend\.venv\Scripts\python -m pytest backend\tests -q
 backend\.venv\Scripts\python backend\scripts\verify_phase1.py http://localhost:8000
 ```
 
+## Android (Phase 2)
+
+```powershell
+cd android
+.\gradlew assembleDebug        # -> android\app\build\outputs\apk\debug\app-debug.apk
+```
+
+- Toolchain that builds today: JDK 25, Gradle 9.9.3 (wrapper), Android Gradle Plugin 9.5.3 (compiles Kotlin
+  itself; do not add the kotlin-android plugin), compileSdk/targetSdk 36, minSdk 26.
+- SDK lives at `%LOCALAPPDATA%\Android\Sdk`; `android/local.properties` (git-ignored) holds `sdk.dir=...`.
+- Backend URL: `squadsync.backendUrl` in `android/gradle.properties` (default `http://10.0.2.2:8000`, the
+  emulator's name for the laptop). Override per machine in `local.properties`, with `-Psquadsync.backendUrl=`,
+  or at runtime in the "Server address" field on the app's sign-in screen (physical phone: laptop LAN IP).
+  For a phone the backend must listen on all interfaces: `--host 0.0.0.0`.
+- Cleartext http is allowed only by `app/src/debug/res/xml/network_security_config.xml`. Release builds use
+  the https-only file in `src/main` and refuse a non-https `squadsync.releaseBackendUrl`.
+- Files in `android/app/src/main/java/app/squadsync/android/`: `MainActivity` (toolbar, lock screen, locked-down
+  WebView), `LoginActivity` (native sign-in), `ProfileActivity` (native profile + theme/biometric settings),
+  `NativeBridge` (the only JS-callable methods), `SessionStore` (Keystore-encrypted token), `Biometrics`,
+  `AppSettings`, `Api`.
+- Bridge contract (`window.SquadSyncNative`, used in `web/app.js`): `getToken`, `getTheme`, `setTheme`,
+  `openProfile`, `startVoice`, `confirmBiometric`, `onLogout`, `requireLogin`. Native calls back into
+  `window.onVoiceResult(text)`, `onVoiceError(msg)`, `onBiometricResult(ok, why)`, `onProfileChanged()`.
+  Add a method only when the web UI needs one; every method must go through `bridgeAllowed()`.
+- WebView rules: navigation and every sub-request are limited to the backend origin; other https links open
+  in the phone's browser; no file/content access. In the app the token never goes into localStorage.
+
 Demo accounts: every seeded user has password `demo1234`; captain is `aarav@squadsync.demo`.
 Reset demo data: `POST /api/demo/reset` (or the button on the sign-in screen).
 

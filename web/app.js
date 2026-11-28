@@ -20,9 +20,15 @@ const store = {
   set(key, value) { try { value == null ? localStorage.removeItem(key) : localStorage.setItem(key, value); } catch { /* private mode */ } },
 };
 
-const state = { token: store.get('ss_token'), user: null, meta: null, assist: {}, timers: [] };
-// Present only inside the Android shell (Phase 2). The web UI works without it.
+// Present only inside the Android shell. The web UI works without it.
+// Bridge methods (see android/.../NativeBridge.kt): getToken, getTheme, setTheme, openProfile,
+// startVoice, confirmBiometric, onLogout, requireLogin.
 const native = window.SquadSyncNative || null;
+// In the app the session lives in the phone's encrypted storage and is handed over after unlock;
+// in a browser it lives in localStorage.
+const state = { token: native ? (native.getToken() || null) : store.get('ss_token'),
+                user: null, meta: null, assist: {}, timers: [] };
+if (native) document.documentElement.classList.add('in-app');
 
 function toast(text) {
   const el = $('#toast');
@@ -59,7 +65,10 @@ async function api(path, { method = 'GET', body, headers = {} } = {}) {
       : (detail && detail.message) || `Request failed (${res.status})`;
     const err = new Error(message);
     err.status = res.status; err.detail = detail;
-    if (res.status === 401 && state.token && !path.startsWith('/auth/')) { signOutLocal(); location.hash = '#/login'; }
+    if (res.status === 401 && state.token && !path.startsWith('/auth/')) {
+      signOutLocal();
+      if (native) native.requireLogin(); else location.hash = '#/login';
+    }
     throw err;
   }
   return data;
@@ -75,7 +84,8 @@ function signOutLocal() {
 function applyTheme(theme) {
   if (theme) document.documentElement.dataset.theme = theme; else delete document.documentElement.dataset.theme;
 }
-applyTheme(store.get('ss_theme'));
+// In the app the native theme setting is the single source of truth.
+applyTheme(native ? native.getTheme() : store.get('ss_theme'));
 
 const routes = [
   [/^#\/login$/, renderLogin, null],
@@ -99,6 +109,8 @@ async function router() {
   if (state.token && !state.user) {
     try { state.user = await api('/me'); } catch { signOutLocal(); }
   }
+  if (!state.token && native) state.token = native.getToken() || null;
+  if (!state.token && native) { native.requireLogin(); return; }      // sign-in is a native screen in the app
   if (!state.token && hash !== '#/login') { store.set('ss_after_login', hash); location.hash = '#/login'; return; }
   if (state.token && hash === '#/login') { location.hash = '#/feed'; return; }
 
@@ -157,9 +169,11 @@ actions.theme = () => {
 actions.logout = async () => {
   try { await api('/auth/logout', { method: 'POST' }); } catch { /* token already invalid */ }
   signOutLocal();
-  if (native && native.onLogout) native.onLogout();
-  location.hash = '#/login';
+  if (native) native.onLogout(); else location.hash = '#/login';
 };
+// Profile: a native screen in the app, the web page in a browser. Both edit the same account.
+actions.openProfile = () => { if (native) native.openProfile(); else location.hash = '#/profile'; };
+window.onProfileChanged = () => { state.user = null; router(); };
 
 // ---------- shared bits of markup ---------------------------------------------------
 const modeBadge = () => {
@@ -560,8 +574,15 @@ actions.newChat = async () => {
   state.assist[id] = { text: '', answer: null, error: null, drafts: null };
   saveAssist(id); await renderAssistant(id);
 };
-actions.voice = () => native.startVoice();      // the shell calls window.onVoiceResult(text) (Phase 2)
-window.onVoiceResult = (text) => { const box = $('#goal'); if (box) { box.value = text; box.focus(); } };
+// Voice: Android speech recognition fills the box. Nothing is submitted until the user taps Find matches.
+actions.voice = () => native.startVoice();
+window.onVoiceResult = (text) => {
+  const box = $('#goal');
+  if (!box) return;
+  box.value = text; box.focus();
+  toast('Check what I heard, edit it if needed, then tap Find matches');
+};
+window.onVoiceError = (message) => toast(message);
 
 actions.addAdhocRole = async (el) => {
   const id = currentProjectId();
@@ -646,9 +667,16 @@ actions.saveDraft = async (form) => {
 // One key per draft per page load: a double tap or a retry reuses it, so the server sends once.
 const idempotencyKeys = {};
 async function confirmApproval(inv) {
-  // Android: biometric prompt through the native bridge (Phase 2). Web: an explicit confirm step.
-  if (native && native.confirmBiometric) {
-    return new Promise((resolve) => { window.onBiometricResult = (ok) => resolve(Boolean(ok)); native.confirmBiometric('Approve and send invitation'); });
+  // Android: fingerprint / face (or the phone's PIN) through the native bridge. Web: an explicit confirm step.
+  // Either way the server still checks that this is the captain and sends at most once.
+  if (native) {
+    const outcome = await new Promise((resolve) => {
+      window.onBiometricResult = (ok, why) => resolve(ok ? 'ok' : why);
+      native.confirmBiometric(`Send invitation to ${inv.to_name}`);
+    });
+    if (outcome === 'ok') return true;
+    if (outcome !== 'unavailable') { toast('Not sent: approval was cancelled'); return false; }
+    // The phone has no fingerprint, face or screen lock at all: fall back to the confirm step.
   }
   return confirmDialog('Send this invitation?',
     `<p>${esc(inv.to_name)} will be notified and can accept the <b>${esc(inv.role_name)}</b> role on ${esc(inv.project_name)}.</p>
