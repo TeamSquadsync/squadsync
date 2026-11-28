@@ -29,7 +29,7 @@ class Settings:
         self.gemini_api_key = os.environ.get("GEMINI_API_KEY", "").strip()
         self.gemini_model = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-2.5-flash"
         self.groq_api_key = os.environ.get("GROQ_API_KEY", "").strip()
-        self.groq_model = os.environ.get("GROQ_MODEL", "").strip() or "llama-3.3-70b-versatile"
+        self.groq_model = os.environ.get("GROQ_MODEL", "").strip() or "openai/gpt-oss-120b"
         # Path to a Firebase service-account JSON. Empty = no remote push (the inbox still works).
         self.firebase_credentials = os.environ.get("FIREBASE_CREDENTIALS", "").strip()
 

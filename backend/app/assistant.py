@@ -300,13 +300,17 @@ Rules:
 - Call find_team_matches before recommending anyone. Never invent students, skills, hours or counts;
   repeat only facts returned by the tools.
 - Do not look for roles the captain says they already cover.
-- If the captain gives no day or hours, use the project's saved window. If something essential is
-  missing from both the request and the project context, ask ONE short question instead of calling a tool.
-- If the captain changes the day or time, call find_team_matches again with the new window.
+- Day and hours: if the context has a "current_request", keep its window unless the captain changes it.
+  Otherwise, if the captain gives no day or hours, use the project's saved window. If something essential
+  is missing from both the request and the context, ask ONE short question instead of calling a tool.
+- If the captain changes the roles, day or time, call find_team_matches again with the new values.
 - Call draft_invitations only when the captain explicitly asks to draft or invite, and only for
-  candidates the tool recommended as full matches.
+  candidates listed as full matches. When "current_request" already lists the full matches, call
+  draft_invitations directly with their user_id; do not search again first.
+- If the captain asks you to send, explain that you cannot: they approve each draft themselves.
 - Partial matches are never fully available: state their exact overlap.
-- Answer in under 120 words: the role split, why each person fits, and the next step. Times are IST."""
+- Answer in plain text without Markdown, under 100 words: the role split, why each person fits, and
+  the next step. Never show internal IDs. Write times the way the tools do, for example "Sunday 2–6 PM"."""
 
 _TOOLS = [
     {"name": "find_team_matches",
@@ -394,8 +398,14 @@ def _run_live(conn, user, project: dict, text: str, prev: dict | None, prev_resu
                     "current_team": [{"name": m["name"], "role": m["role"]} for m in project["roster"]],
                     "open_roles": [{"name": r["name"], "required_skills": r["required_skills"]}
                                    for r in project["open_roles"]]},
-        "previous_request": ({"roles": [r["name"] for r in prev["roles"]], "window": prev["window_label"]}
-                             if prev else None),
+        # What the captain is currently looking at, so "make it Sunday" or "draft one for Ananya" works.
+        "current_request": ({
+            "window": prev["window_label"],
+            "roles": [{"role_name": r["role_name"],
+                       "full_matches": [{"user_id": c["user_id"], "name": c["name"]}
+                                        for c in ([r["recommended"]] if r["recommended"] else []) + r["alternates"]]}
+                      for r in prev_result["roles"]],
+        } if prev and prev_result else None),
     }
     provider = groq if settings.assistant_provider == "groq" else gemini
     answer = provider.run_tool_loop(
@@ -481,7 +491,13 @@ def handle_message(conn: sqlite3.Connection, user: sqlite3.Row, project: dict, t
                                       "hint": "The live assistant failed. You can run this request in demo mode."})
         response["tool_calls"] = live["trace"]
         response["drafts"] = live["drafts"]
+        if live["result"] is None and live["drafts"] is not None and prev_result is not None:
+            # It drafted from the proposal already on screen: keep showing that proposal.
+            response.update(result=prev_result, narrative=live["answer"],
+                            next_step="Review each draft, edit it if you like, then approve it to send.")
+            return response
         if live["result"] is None:
+            # No tool was needed: a question back to the captain, or a plain answer such as "I cannot send".
             response["question"] = live["answer"] or "Could you say which roles and which session you mean?"
             return response
         interp, result = live["interp"], live["result"]

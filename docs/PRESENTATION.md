@@ -31,6 +31,8 @@ Fill in every `[placeholder]` before presenting.
 - [ ] Browser: one normal window and one private window, both on the sign-in page.
 - [ ] Decide who drives the phone and who drives the laptop.
 - [ ] Assistant mode badge checked. Say out loud whether it is live or demo mode.
+- [ ] On the free Groq tier, leave a few seconds between spoken or typed requests (about three a minute).
+      Change the day with the on-screen controls: that step uses no model request.
 - [ ] Fallback ready: a screen recording of the walkthrough, in case the network fails.
 
 ---
@@ -112,7 +114,8 @@ Show the sequence diagram in `docs/ARCHITECTURE.md`.
 
 Show the summary table in `docs/VERIFICATION.md`.
 
-- 96 automated checks pass, including the ten behaviours the brief asked us to test.
+- 98 automated checks pass, including the ten behaviours the brief asked us to test.
+- The live assistant was run against Groq, and remote push against Firebase.
 - The Android features were exercised on an emulator, including a real remote push through Firebase.
 - Testing found three real bugs, which we fixed.
 - Not verified: `[update on the day: physical phone? live AI key?]`. State it plainly.

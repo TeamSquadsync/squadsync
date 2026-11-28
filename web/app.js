@@ -590,7 +590,7 @@ function resultHtml(project, answer) {
     <div class="card"><p>${esc(answer.narrative)}</p>
       <p class="small"><b>Next step:</b> ${esc(answer.next_step)}</p>
       <p class="small muted">Tools used: ${answer.tool_calls.map((t) => `<code>${esc(t.tool)}</code>`).join(', ') || 'none'} ·
-        mode: ${answer.mode === 'live' ? 'live AI' : 'demo (no AI key)'}</p></div>
+        mode: ${answer.mode === 'live' ? 'live AI' : 'demo mode'}</p></div>
     ${full ? '' : dropouts}
     <form data-form="draftSelected">${roleCards}
       ${full ? dropouts : ''}${partials}${kickoff}
@@ -627,7 +627,7 @@ async function renderAssistant(id) {
     ${st.error ? `<div class="card bad"><h3>The live assistant failed</h3><p>${esc(st.error)}</p>
       <button data-act="runDemo">Run this request in demo mode instead</button>
       <p class="muted small" style="margin-top:8px">Demo mode uses a deterministic parser and the same matching, drafting and approval.</p></div>` : ''}
-    ${a && a.question ? `<div class="card warn"><h3>One question</h3><p>${esc(a.question)}</p>
+    ${a && a.question ? `<div class="card warn"><h3>The assistant says</h3><p>${esc(a.question)}</p>
       <p class="muted small">${esc(a.narrative || '')} Answer in the box above.</p></div>` : ''}
     ${interp ? `<form class="card" data-form="rerun">
       <h3>What I understood — correct anything that is wrong</h3>

@@ -18,6 +18,13 @@ proc = subprocess.Popen([exe, "--headless=new", f"--remote-debugging-port={PORT}
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 steps = []
 
+# The server may have a live AI key. These checks must be repeatable and must not spend the key's
+# free quota, so every assistant request made by the page is switched to demo mode on its way out.
+FORCE_DEMO = """(() => { const realFetch = window.fetch; window.fetch = (url, options) => {
+  try { if (String(url).includes('/api/assistant/message') && options && options.body) {
+    const body = JSON.parse(options.body); body.force_demo = true; options = { ...options, body: JSON.stringify(body) }; } }
+  catch (e) {} return realFetch(url, options); }; })()"""
+
 
 async def main():
     for _ in range(40):
@@ -84,12 +91,13 @@ async def main():
             await click("#confirm-yes")
 
         await cmd("Runtime.enable"); await cmd("Page.enable")
+        await cmd("Page.addScriptToEvaluateOnNewDocument", source=FORCE_DEMO)
         urllib.request.urlopen(urllib.request.Request(BASE + "/api/demo/reset", method="POST"))
         await cmd("Emulation.setDeviceMetricsOverride", width=412, height=900, deviceScaleFactor=1, mobile=True)
         await cmd("Page.navigate", url=BASE + "/")
         await wait("document.querySelector('#email')", "login page")
         t = await text()
-        ok("Login page shows demo accounts and assistant mode", "Aarav Mehta" in t and "Demo mode" in t)
+        ok("Login page shows demo accounts and assistant mode", "Aarav Mehta" in t and ("Demo mode" in t or "Live ·" in t))
         await shot("01_login")
 
         await sign_in("aarav@squadsync.demo")

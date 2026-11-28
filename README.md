@@ -184,7 +184,7 @@ Nothing here is required to run the demo. Secrets live only in git-ignored files
 | `GROQ_API_KEY` | not used | Assistant uses Groq (free key at <https://console.groq.com/keys>). Wins if both keys are set. |
 | `GEMINI_API_KEY` | not used | Assistant uses Gemini. |
 | *(neither key)* | Assistant runs in demo mode: a deterministic parser reads the goal. Matching, drafting, approval and the database are the real ones. | |
-| `GROQ_MODEL`, `GEMINI_MODEL` | defaults `llama-3.3-70b-versatile`, `gemini-2.5-flash` | another model that supports tool calling |
+| `GROQ_MODEL`, `GEMINI_MODEL` | defaults `openai/gpt-oss-120b`, `gemini-2.5-flash` | another model that supports tool calling |
 | `FIREBASE_CREDENTIALS` | No remote push. The in-app inbox still works. | Path to a Firebase service-account JSON kept **outside** the repo. |
 | `SQUADSYNC_DEMO` | — | `1` (default) seeds demo data and enables the demo reset. `0` for a non-demo deployment. |
 | `SQUADSYNC_DB` | `backend\data\squadsync.db` | another SQLite file |
@@ -288,6 +288,7 @@ It runs, and prints a pass/fail summary for:
 | Check | Command it runs | Needs |
 |---|---|---|
 | Backend tests | `python -m pytest backend\tests -q` | nothing running |
+| *(separate)* Live AI check | `python backend\scripts\verify_live_assistant.py` | backend, an AI key. Not part of `check-all`: it spends free quota. |
 | Live API checks | `python backend\scripts\verify_phase1.py` | backend |
 | Browser checks (4 scripts) | `python backend\scripts\browser_checks\*.py` | backend, Edge or Chrome |
 
@@ -333,6 +334,6 @@ scripts/            check-all.ps1
 | Fingerprint option is missing | No fingerprint or face is enrolled on the phone. Enrol one in Android settings; the app's settings screen has a shortcut. |
 | **Speak** does nothing useful | The phone has no speech recogniser, or no microphone access. Typing always works. |
 | No push notification | Push needs Firebase on both server and app (section 5), notifications allowed for the app, and the phone signed in once after setup. The inbox works regardless. |
-| Assistant says *The live assistant failed* | Wrong or rate-limited API key, or no internet. Use the offered demo mode. |
+| Assistant says *The live assistant failed* | Wrong key, no internet, or the free tier's rate limit (Groq: about three requests a minute). Wait a few seconds and retry, or use the offered demo mode. Changing the day with the on-screen controls never calls the model. |
 | Signed out after a reset | Expected: resetting demo data ends demo sessions. Sign in again. |
 | Port 8000 already in use | Another copy of the backend is running. Stop it, or use `--port 8001` and that port in the app's server address. |

@@ -9,10 +9,11 @@ Google APIs image). **No physical phone was used.**
 
 | Status | Meaning | Count |
 |---|---|---|
-| ✅ Automated | A script in this repo checks it. Re-run with `.\scripts\check-all.ps1`. | 96 checks in 6 suites, all passing |
+| ✅ Automated | A script in this repo checks it. Re-run with `.\scripts\check-all.ps1`. | 98 checks in 6 suites, all passing |
 | 🟢 Emulator | Exercised by hand-driven commands on the Android emulator. Not a saved suite. | 21 areas, all passed |
 | 🟡 Compiles only | Builds, but was never run. | 2 items |
 | 📱 Needs a phone | Cannot be shown on an emulator. | 6 items |
+| 🌐 Real services | Run against the real Firebase and Groq services with the team's keys. | 2, both passed |
 | 🔑 Needs credentials | Needs a key the team has not supplied. | 1 item |
 | ❌ Failed | | none open |
 
@@ -20,7 +21,7 @@ Google APIs image). **No physical phone was used.**
 
 | Suite | Command | Result |
 |---|---|---|
-| Backend tests | `python -m pytest backend\tests -q` | 33 passed |
+| Backend tests | `python -m pytest backend\tests -q` | 35 passed |
 | Live API checks: real server, real SQLite file | `python backend\scripts\verify_phase1.py` | 12 of 12 |
 | Browser: main flow | `python backend\scripts\browser_checks\web_flow.py` | 22 of 22 |
 | Browser: native bridge contract | `python backend\scripts\browser_checks\native_bridge.py` | 9 of 9 |
@@ -57,7 +58,7 @@ The browser checks drive the real web UI in headless Microsoft Edge at phone wid
 | QR | Members get the QR, others are refused; a scanned code opens a preview, not a join; a non-team QR is rejected |
 | Live sync | Socket authenticates, rejects a bad token, announces writes; another client updates about half a second after a change; polling takes over when the socket is down |
 | Push bookkeeping | Device registration; push attempted once per approval; item marked "push" only when the service accepts it; dead tokens removed (FCM replaced by a stand-in) |
-| Live assistant via Groq | Request format, tool loop, failure shown with demo mode offered (Groq replaced by a stand-in) |
+| Live assistant via Groq | Request format, tool loop, drafting from the proposal on screen, rate-limit retry, failure shown with demo mode offered (Groq replaced by a stand-in; the real service is covered below) |
 | Demo reset | Fictional rows restored; a real account and its project survive |
 | Offline in the web UI | Banner shown; server actions refused with a message; screen reloads when back online |
 
@@ -101,12 +102,32 @@ room, and the network is the emulator's link to the laptop.
 | Opening the app from a notification could show an error card instead of the invitation | Emulator, real push | Screen loads now run one at a time; only real network failures show the connection message |
 | Opening a screen while offline showed a raw "Failed to fetch" | Emulator | Plain message; loads when back online |
 
+## 🌐 Checked against real services
+
+| Service | How | Result |
+|---|---|---|
+| Firebase Cloud Messaging | Emulator, app closed, captain approves an invitation | Push arrived labelled *Remote push*; tapping opened the invitation |
+| Groq (`openai/gpt-oss-120b`, free tier) | `python backend\scripts\verify_live_assistant.py` against the running server | 14 of 14 |
+
+What the Groq run showed: the model called `find_team_matches` with the right roles and hours, left
+out the role the captain covers, reran for Sunday when told "make it Sunday instead", drafted only
+when asked, and when told to send replied that the captain must approve. Names, overlaps and the
+missing-skill gap all came from the app's matching. Answers took 1.5 to 2 seconds.
+
+This check is not part of `check-all.ps1`: it spends the key's free quota and a model's wording
+can vary from run to run. The browser checks force demo mode for the same reason.
+
+Two problems found on the first real run, both fixed: the model re-searched with the wrong day
+when asked to draft, and five quick requests exhausted the free tier's 8,000 tokens per minute.
+The app now tells the model what is on screen, asks for minimal reasoning, and waits and retries
+once on a short rate limit.
+
 ## 🟡 Compiles only
 
 | Item | State |
 |---|---|
 | Release build | `.\gradlew assembleRelease` succeeds and produces an **unsigned** APK. It was never installed or run. Its packaged network config was inspected and allows HTTPS only; a non-HTTPS release URL fails the build. |
-| Gemini client (`backend/app/gemini.py`) | Written; shares the tool loop design with the Groq client. It has never been executed, against Google or a stand-in. |
+| Gemini client (`backend/app/gemini.py`) | Written; shares the tool loop design with the Groq client, which is verified. The Gemini client itself has never been executed, against Google or a stand-in. |
 
 ## 📱 Needs a physical phone
 
@@ -123,10 +144,12 @@ room, and the network is the emulator's link to the laptop.
 
 | Item | What is needed | What happens without it |
 |---|---|---|
-| Live assistant against the real service | `GROQ_API_KEY` or `GEMINI_API_KEY` in `.env` | The assistant runs in labelled demo mode. With a key, the first real run may need a fix: neither provider has been called for real. |
+| Live assistant through **Gemini** | `GEMINI_API_KEY` in `.env` (and no Groq key) | Not needed while Groq is used. If the team switches to Gemini, expect the first run to need a fix. |
 
-Firebase credentials were supplied during development, and real push was verified with them (see
-the emulator table). A team member running the project needs their own copy of those settings.
+Firebase and Groq keys were supplied during development and both were verified (see above). A team
+member running the project needs their own copies of those settings. On the free Groq tier, about
+three assistant requests a minute are safe; changing the day with the on-screen controls uses no
+model request at all.
 
 ## Not built
 

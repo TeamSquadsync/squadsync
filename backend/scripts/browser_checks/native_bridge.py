@@ -17,6 +17,13 @@ proc = subprocess.Popen([exe, "--headless=new", f"--remote-debugging-port={PORT}
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 steps = []
 
+# The server may have a live AI key. These checks must be repeatable and must not spend the key's
+# free quota, so every assistant request made by the page is switched to demo mode on its way out.
+FORCE_DEMO = """(() => { const realFetch = window.fetch; window.fetch = (url, options) => {
+  try { if (String(url).includes('/api/assistant/message') && options && options.body) {
+    const body = JSON.parse(options.body); body.force_demo = true; options = { ...options, body: JSON.stringify(body) }; } }
+  catch (e) {} return realFetch(url, options); }; })()"""
+
 
 def post(path, body=None, token=None):
     req = urllib.request.Request(BASE + path, method="POST", data=json.dumps(body or {}).encode(),
@@ -76,6 +83,7 @@ async def main():
           };""" % json.dumps(token)
         await cmd("Page.enable"); await cmd("Runtime.enable")
         await cmd("Page.addScriptToEvaluateOnNewDocument", source=fake)
+        await cmd("Page.addScriptToEvaluateOnNewDocument", source=FORCE_DEMO)
         await cmd("Page.navigate", url=BASE + "/")
         await wait("document.querySelector('#feed-list')", "feed via native token")
         ok("App mode: signed in from the native token, no web login screen, nothing in localStorage",
