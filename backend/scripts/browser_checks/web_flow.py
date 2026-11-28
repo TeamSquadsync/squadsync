@@ -1,4 +1,4 @@
-"""Needs: the backend running, and Microsoft Edge or Chrome installed.
+r"""Needs: the backend running, and Microsoft Edge or Chrome installed.
    Run:  backend\.venv\Scripts\python backend\scripts\browser_checks\web_flow.py [http://localhost:8000]
    Resets the fictional DEMO data before and after.
 """
@@ -63,9 +63,10 @@ async def main():
                 if await js(f"Boolean({expr})"):
                     return
                 await asyncio.sleep(0.15)
-            raise RuntimeError(f"timed out waiting for: {what}\nVIEW: " + (await js("document.querySelector('#view').innerText"))[:600])
+            raise RuntimeError(f"timed out waiting for: {what}\nVIEW: " + (await js("document.querySelector('#view').textContent"))[:600])
 
         async def shot(name):
+            await asyncio.sleep(1.0)          # let entrance animations finish before the picture
             m = await cmd("Page.getLayoutMetrics")
             h = min(int(m["cssContentSize"]["height"]) + 10, 4000)
             r = await cmd("Page.captureScreenshot", format="png", captureBeyondViewport=True,
@@ -76,7 +77,7 @@ async def main():
             steps.append((name, bool(cond), detail))
             print(("PASS  " if cond else "FAIL  ") + name + (f"  -- {detail}" if detail else ""))
 
-        text = lambda: js("document.querySelector('#view').innerText")
+        text = lambda: js("document.querySelector('#view').textContent")
         click = lambda sel: js(f"document.querySelector({json.dumps(sel)}).click()")
 
         async def sign_in(email):
@@ -130,7 +131,7 @@ async def main():
 
         await js("document.querySelector('#i-day').value='6'")
         await click("form[data-form=rerun] button[type=submit]")
-        await wait("document.querySelector('#view').innerText.includes('Ananya Iyer')", "sunday result")
+        await wait("document.querySelector('#view').textContent.includes('Ananya Iyer')", "sunday result")
         t = await text()
         ok("Sunday: Ananya replaces Kabir, Meera stays, Rohan partial 2 hours / 50%, Kabir dropped out",
            all(x in t for x in ["Ananya Iyer", "Meera Nair", "Dropped out after your change", "Kabir Malhotra",
@@ -140,7 +141,7 @@ async def main():
         # Near-miss
         await js("document.querySelector('#goal').value='Find a React developer and a Solidity developer for Sunday 2 to 6 PM'")
         await click("form[data-form=askAssistant] button[type=submit]")
-        await wait("document.querySelector('#view').innerText.includes('Near-miss')", "near-miss")
+        await wait("document.querySelector('#view').textContent.includes('Near-miss')", "near-miss")
         t = await text()
         ok("Missing skill: near-miss view with gap and suggested adjustment",
            "1 of 2 roles covered" in t and "No student lists Solidity" in t and "Not covered" in t)
@@ -170,7 +171,7 @@ async def main():
         await js("document.querySelector('#msg').value='Hi Ananya, edited by the captain. Join FinPulse?'")
         await click("[data-act=approve]")
         await yes()
-        await wait("document.querySelector('#view').innerText.includes('Sent · awaiting reply')", "sent state")
+        await wait("document.querySelector('#view').textContent.includes('Sent · awaiting reply')", "sent state")
         ok("Approve & send after confirm step shows Sent", True)
 
         await js(f"location.hash='#/project/{pid}/dashboard'")
@@ -189,7 +190,7 @@ async def main():
         t = await text()
         ok("Recipient sees the captain's edited message", "edited by the captain" in t)
         await click("[data-act=accept]")
-        await wait("location.hash.startsWith('#/project/') && document.querySelector('#view').innerText.includes('Roster (2)')", "project after accept")
+        await wait("location.hash.startsWith('#/project/') && document.querySelector('#view').textContent.includes('Roster (2)')", "project after accept")
         t = await text()
         ok("After accepting: roster shows Ananya as Frontend developer, 1 open role", "Ananya Iyer" in t and "Open roles (1)" in t and "Sunday 2–6 PM" in t)
 
@@ -209,7 +210,7 @@ async def main():
         await wait("document.querySelector('input[name=role_id]')", "join preview")
         await js("document.querySelector('input[name=role_id]').checked=true; document.querySelector('input[name=confirm]').checked=true")
         await click("form[data-form=joinTeam] button[type=submit]")
-        await wait("document.querySelector('#view').innerText.includes('Roster (3)')", "joined")
+        await wait("document.querySelector('#view').textContent.includes('Roster (3)')", "joined")
         ok("Join with team code fills the last role", "Every role is filled" in await text())
 
         await js("location.hash='#/profile'")

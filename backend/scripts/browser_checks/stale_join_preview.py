@@ -1,4 +1,4 @@
-"""Needs: the backend running, and Microsoft Edge or Chrome installed.
+r"""Needs: the backend running, and Microsoft Edge or Chrome installed.
    Run:  backend\.venv\Scripts\python backend\scripts\browser_checks\stale_join_preview.py [http://localhost:8000]
    Resets the fictional DEMO data before and after.
 """
@@ -75,8 +75,8 @@ async def main():
         await js("document.querySelector('form[data-form=joinTeam] button[type=submit]').click()")
         got = await wait("document.querySelector('#toast').innerText.includes('filled')")
         toast = await js("document.querySelector('#toast').innerText")
-        await wait("!document.querySelector('#view').innerText.includes('Pitch lead')")
-        text = await js("document.querySelector('#view').innerText")
+        await wait("!document.querySelector('#view').textContent.includes('Pitch lead')")
+        text = await js("document.querySelector('#view').textContent")
         ok("Role filled after the preview opened: join refused with a clear message", got, toast)
         ok("Preview refreshes and no longer offers the filled role", "Pitch lead" not in text and "Frontend developer" in text)
         roster = call("/api/join/FINPULSE-2026", token=zoya, method="GET")["project"]["roster"]
@@ -86,8 +86,8 @@ async def main():
         await cmd("Network.enable")
         await cmd("Network.emulateNetworkConditions", offline=True, latency=0, downloadThroughput=0, uploadThroughput=0)
         await js("window.dispatchEvent(new Event('offline')); location.hash='#/invitations'")
-        got = await wait("document.querySelector('#view').innerText.includes('This screen needs a connection')")
-        ok("Offline navigation shows a plain 'needs a connection' message", got and "Failed to fetch" not in await js("document.querySelector('#view').innerText"))
+        got = await wait("document.querySelector('#view').textContent.includes('This screen needs a connection')")
+        ok("Offline navigation shows a plain 'needs a connection' message", got and "Failed to fetch" not in await js("document.querySelector('#view').textContent"))
         await cmd("Network.emulateNetworkConditions", offline=False, latency=0, downloadThroughput=-1, uploadThroughput=-1)
         await js("window.dispatchEvent(new Event('online'))")
         ok("Back online the screen loads by itself", await wait("document.querySelector('#view h1') && document.querySelector('#view h1').innerText==='Invitations'"))

@@ -11,17 +11,18 @@
   <header id="topbar" hidden>
     <a class="brand" href="#/feed">Squad<span>Sync</span></a>
     <nav id="nav">
-      <a href="#/feed" data-nav="feed">Projects</a>
-      <a href="#/invitations" data-nav="invitations">Invitations</a>
-      <a href="#/inbox" data-nav="inbox">Inbox <span id="unread" class="badge" hidden></span></a>
-      <a href="#/profile" data-nav="profile" data-act="openProfile">Profile</a>
+      <a href="#/feed" data-nav="feed"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span>Projects</span></a>
+      <a href="#/invitations" data-nav="invitations"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg><span>Invitations</span></a>
+      <a href="#/inbox" data-nav="inbox"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span>Inbox</span> <span id="unread" class="badge" hidden></span></a>
+      <a href="#/profile" data-nav="profile" data-act="openProfile"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>Profile</span></a>
     </nav>
     <div class="top-actions">
-      <button class="ghost small" data-act="theme" title="Switch light / dark theme" aria-label="Switch theme">◐</button>
+      <button class="ghost small" data-act="theme" title="Switch light / dark theme" aria-label="Switch light or dark theme"><svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3v18a9 9 0 0 0 0-18z" fill="currentColor" stroke="none"/></svg></button>
       <button class="ghost small" data-act="logout">Sign out</button>
     </div>
   </header>
 
+  <div id="progress" hidden></div>
   <div id="offline-banner" class="banner warn" role="status" hidden>
     You are offline. Showing what was last loaded; anything that needs the server is paused.</div>
   <main id="view" aria-live="polite"></main>

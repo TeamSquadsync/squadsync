@@ -1,0 +1,23 @@
+# Render blueprint: one free web service that serves both the API and the web UI.
+# Steps are in docs/DEPLOY.md. Secrets are entered in Render's dashboard, never in this file.
+services:
+  - type: web
+    name: squadsync
+    runtime: python
+    plan: free
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: python -m uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: SQUADSYNC_DEMO
+        value: "1"
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: GROQ_API_KEY
+        sync: false            # Render asks for the value; it is not stored in the repo
+      # Optional push: upload the Firebase key as a Secret File named firebase.json (see docs/DEPLOY.md).
+      # If the file is not there, push is simply off and the inbox still works.
+      - key: FIREBASE_CREDENTIALS
+        value: /etc/secrets/firebase.json

@@ -13,7 +13,7 @@ explains why, drafts invitations, and sends nothing until the captain approves.
 - **Backend** (Python, FastAPI, SQLite): one database for both clients. A change made on one client
   shows up on the other.
 
-More detail: [architecture and diagrams](docs/ARCHITECTURE.md) ·
+More detail: [deploying and sharing the app](docs/DEPLOY.md) · [architecture and diagrams](docs/ARCHITECTURE.md) ·
 [verification table](docs/VERIFICATION.md) · [presentation outline](docs/PRESENTATION.md) ·
 [specification](docs/SPEC.d)
 
@@ -319,7 +319,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for diagrams and the security n
 backend/app/        FastAPI app: routes, matching, assistant, invitations, push, live sync, seed data
 backend/tests/      pytest suites
 backend/scripts/    live API checks and browser checks
-web/                index.html, styles.css, app.js
+web/                index.html, styles.css, app.js, fonts/ (self-hosted Outfit and Work Sans)
+render.yaml         one-click backend deployment on Render (see docs/DEPLOY.md)
 android/            Kotlin app (open this folder in Android Studio)
 docs/               specification, diagrams, verification, presentation outline
 scripts/            check-all.ps1

@@ -1,4 +1,4 @@
-"""Needs: the backend running, and Microsoft Edge or Chrome installed.
+r"""Needs: the backend running, and Microsoft Edge or Chrome installed.
    Run:  backend\.venv\Scripts\python backend\scripts\browser_checks\live_sync_qr_offline.py [http://localhost:8000]
    Resets the fictional DEMO data before and after.
 """
@@ -55,7 +55,7 @@ class Tab:
             if await self.js(f"Boolean({expr})"):
                 return True
             await asyncio.sleep(0.15)
-        print("   timed out:", what, "|", str(await self.js("document.querySelector('#view').innerText"))[:200])
+        print("   timed out:", what, "|", str(await self.js("document.querySelector('#view').textContent"))[:200])
         return False
 
     async def open_as(self, token, hash_):
@@ -98,7 +98,7 @@ async def main():
         # --- QR on the project page
         await cap.open_as(aarav, f"#/project/{pid}")
         await cap.wait("document.querySelector('#qr-box svg')", "qr svg")
-        t = await cap.js("document.querySelector('#view').innerText")
+        t = await cap.js("document.querySelector('#view').textContent")
         ok("Project page shows the team QR, the join code and a link", "FINPULSE-2026" in t and "/#/join/FINPULSE-2026" in t
            and await cap.js("document.querySelector('#qr-box svg').getBoundingClientRect().width > 150"))
         r = await cap.cmd("Page.captureScreenshot", format="png")
@@ -112,21 +112,21 @@ async def main():
         await cap.wait("document.querySelector('#code')", "join page")
         await cap.js("window.onQrResult('squadsync://join/FINPULSE-2026')")
         await cap.wait("location.hash==='#/join/FINPULSE-2026'", "preview route")
-        ok("A scanned team QR opens the preview (no automatic join)", await cap.wait("document.querySelector('#view').innerText.includes('already on this team')", "preview"))
+        ok("A scanned team QR opens the preview (no automatic join)", await cap.wait("document.querySelector('#view').textContent.includes('already on this team')", "preview"))
         await cap.js("location.hash='#/join'; ")
         await asyncio.sleep(0.4)
         await cap.js("window.onQrResult('https://example.com/menu.pdf')")
         ok("A QR that is not a team code is rejected with a message",
            await cap.js("location.hash==='#/join' && document.querySelector('#toast').innerText.includes('not a SquadSync team code')"))
         await cap.js("location.hash='#/join/NOPE-0000'")
-        ok("An invalid join code shows an error", await cap.wait("document.querySelector('#view').innerText.includes('not valid')", "invalid"))
+        ok("An invalid join code shows an error", await cap.wait("document.querySelector('#view').textContent.includes('not valid')", "invalid"))
 
         # --- live sync: captain on dashboard, recipient on invitations list; no reloads, no waiting for polls
         await cap.js(f"location.hash='#/project/{pid}/dashboard'")
         await cap.wait("document.querySelector('#live-state') && document.querySelector('#live-state').innerText==='Live updates on'", "live pill")
         ok("Dashboard reports live updates are on", await cap.js("document.querySelector('#live-state').innerText") == "Live updates on")
         await rec.open_as(ananya, "#/invitations")
-        await rec.wait("document.querySelector('#view').innerText.includes('No invitations yet')", "empty list")
+        await rec.wait("document.querySelector('#view').textContent.includes('No invitations yet')", "empty list")
 
         out = call("/api/assistant/message", {"project_id": pid, "text": "frontend developer and pitch lead on Sunday 2 to 6 PM", "force_demo": True}, aarav)
         role = next(x for x in out["result"]["roles"] if x["role_name"] == "Frontend developer")
@@ -135,12 +135,12 @@ async def main():
         t0 = time.time()
         got = await cap.wait("document.querySelectorAll('.tile')[4].innerText.startsWith('1')", "draft tile", timeout=4)
         ok("Captain's dashboard shows the new draft live", got, f"{time.time() - t0:.1f}s after the write")
-        still_empty = await rec.js("document.querySelector('#view').innerText.includes('No invitations yet') && document.querySelector('#unread').hidden")
+        still_empty = await rec.js("document.querySelector('#view').textContent.includes('No invitations yet') && document.querySelector('#unread').hidden")
         ok("Recipient's open screen still shows nothing while it is a draft", still_empty)
 
         call(f"/api/invitations/{draft['id']}/approve", {"confirm": True}, aarav)
         t0 = time.time()
-        got = await rec.wait("document.querySelector('#view').innerText.includes('Sent · awaiting reply') && document.querySelector('#unread').innerText==='1'", "live invitation", timeout=4)
+        got = await rec.wait("document.querySelector('#view').textContent.includes('Sent · awaiting reply') && document.querySelector('#unread').innerText==='1'", "live invitation", timeout=4)
         ok("Recipient sees the approved invitation and unread badge live", got, f"{time.time() - t0:.1f}s after approval")
         await cap.wait("document.querySelectorAll('.tile')[3].innerText.startsWith('1')", "pending tile", timeout=4)
 
@@ -161,7 +161,7 @@ async def main():
         # --- inbox labels + push status without Firebase
         await rec.js("location.hash='#/inbox'")
         await rec.wait("document.querySelector('#view h1').innerText==='Inbox' && document.querySelector('#view .card.link')", "inbox")
-        t = await rec.js("document.querySelector('#view').innerText")
+        t = await rec.js("document.querySelector('#view').textContent")
         # This account has no phone registered, so its item is an inbox update whether or not the server has Firebase.
         ok("Inbox works and is honest about push (item is labelled an inbox update, not a push)",
            ("not set up on this server" in t or "none of your phones is registered" in t) and "inbox update (no remote push)" in t)

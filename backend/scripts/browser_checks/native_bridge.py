@@ -1,4 +1,4 @@
-"""Needs: the backend running, and Microsoft Edge or Chrome installed.
+r"""Needs: the backend running, and Microsoft Edge or Chrome installed.
    Run:  backend\.venv\Scripts\python backend\scripts\browser_checks\native_bridge.py [http://localhost:8000]
    Resets the fictional DEMO data before and after.
 """
@@ -62,7 +62,7 @@ async def main():
                 if await js(f"Boolean({expr})"):
                     return
                 await asyncio.sleep(0.15)
-            raise RuntimeError("timed out: " + what + " | " + str(await js("document.querySelector('#view').innerText"))[:300])
+            raise RuntimeError("timed out: " + what + " | " + str(await js("document.querySelector('#view').textContent"))[:300])
 
         def ok(name, cond, detail=""):
             steps.append(bool(cond)); print(("PASS  " if cond else "FAIL  ") + name + (f"  -- {detail}" if detail else ""))
@@ -112,14 +112,14 @@ async def main():
         await js("window.__bio = 'cancelled'; document.querySelector('[data-act=approve]').click()")
         await asyncio.sleep(1.0)
         ok("Approval gate: cancelled biometric sends nothing",
-           await js("__calls.some(c => c.startsWith('confirmBiometric')) && document.querySelector('#view').innerText.includes('Draft · not sent') && !document.querySelector('dialog[open]')"))
+           await js("__calls.some(c => c.startsWith('confirmBiometric')) && document.querySelector('#view').textContent.includes('Draft · not sent') && !document.querySelector('dialog[open]')"))
         await js("window.__bio = 'unavailable'; document.querySelector('[data-act=approve]').click()")
         await wait("document.querySelector('dialog[open]')", "fallback confirm dialog")
         ok("Approval gate: no biometrics on the phone falls back to the confirm step", True)
         await js("document.querySelector('#confirm button[value=no]').click()")
         await asyncio.sleep(0.4)
         await js("window.__bio = 'ok'; document.querySelector('[data-act=approve]').click()")
-        await wait("document.querySelector('#view').innerText.includes('Sent · awaiting reply')", "sent")
+        await wait("document.querySelector('#view').textContent.includes('Sent · awaiting reply')", "sent")
         ok("Approval gate: successful biometric sends the invitation", True)
 
         # Session rejected by the server -> hand control back to the native sign-in

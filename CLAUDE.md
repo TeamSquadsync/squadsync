@@ -139,6 +139,25 @@ Reset demo data: `POST /api/demo/reset` (or the button on the sign-in screen).
 - Demo rows carry `is_demo=1`; the reset touches only those rows.
 - Secrets live only in `.env` (git-ignored). Never put keys in `web/` or the Android source.
 
+## Visual design (keep it consistent)
+
+- Direction: minimal / Swiss, chosen with the ui-ux-pro-max skill. Flat surfaces, hairline borders, teal
+  brand (`--brand`) with amber only for "partial". **No gradients, glass, glow, purple, or emoji as icons.**
+- Type: Outfit (headings) + Work Sans (text), self-hosted in `web/fonts/` because the Android WebView blocks
+  every other origin. Never link Google Fonts or any CDN.
+- All colours, radii, spacing and timings are tokens at the top of `web/styles.css`; the same colour values
+  are in `android/app/src/main/res/values{,-night}/colors.xml`. Change both together.
+- Icons are inline SVG with class `icon` (stroke 1.75). Section labels are `h2` (small spaced capitals).
+- Motion: transform and opacity only; enter 260 ms, exit shorter, 40 ms stagger; `playEnter()` runs on real
+  navigation only, never on live refreshes; everything is disabled under `prefers-reduced-motion`.
+- Browser checks read `textContent` (not `innerText`) because headings are visually uppercased.
+
+## Deployment
+
+- `render.yaml` + `docs/DEPLOY.md`: one free Render web service serves API and web UI. Free plan sleeps and
+  wipes the SQLite file on restart (demo data is re-seeded). Point the app at it with
+  `squadsync.backendUrl=https://...` in `android/local.properties`.
+
 ## Docs to keep in step with the code
 
 - Update `docs/VERIFICATION.md` counts and its "not verified" lists whenever checks change; keep the

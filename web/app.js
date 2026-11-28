@@ -151,6 +151,24 @@ function router(options) {
 async function showRoute(options) {
   const keepScroll = Boolean(options && options.keepScroll);
   const scrollY = window.scrollY;
+  // Show the loading bar only if this takes a moment; a flash for an instant load is just noise.
+  const slow = setTimeout(() => { $('#progress').hidden = false; }, 180);
+  try { await drawRoute(keepScroll, scrollY); }
+  finally { clearTimeout(slow); $('#progress').hidden = true; }
+}
+
+// Plays the "screen arrives" animation on an element, once. Live refreshes do not call this,
+// so a dashboard that redraws every few seconds never flickers.
+function playEnter(el) {
+  if (!el) return;
+  el.classList.remove('enter');
+  void el.offsetWidth;                       // restart the animation if it was already running
+  el.classList.add('enter');
+  clearTimeout(el.enterTimer);
+  el.enterTimer = setTimeout(() => el.classList.remove('enter'), 900);
+}
+
+async function drawRoute(keepScroll, scrollY) {
   state.timers.forEach(clearInterval); state.timers = [];
   showConnection();
   const hash = location.hash || '#/feed';
@@ -188,6 +206,7 @@ async function showRoute(options) {
           <button data-act="reload">Try again</button></div>`;
   }
   window.scrollTo(0, keepScroll ? scrollY : 0);
+  if (!keepScroll) playEnter(view);
   refreshUnread();
 }
 window.addEventListener('hashchange', () => router());
@@ -255,7 +274,10 @@ document.addEventListener('click', async (event) => {
   if (!el || el.disabled) return;
   if (el.tagName !== 'INPUT') event.preventDefault();
   if (!navigator.onLine && !WORKS_OFFLINE.has(el.dataset.act)) { toast('You are offline. This needs the server.'); return; }
+  // Buttons show a spinner while their action runs, unless it finishes at once.
+  const busy = el.tagName === 'BUTTON' ? setTimeout(() => el.classList.add('busy'), 150) : null;
   try { await actions[el.dataset.act](el, event); } catch (err) { toast(err.message); }
+  finally { clearTimeout(busy); el.classList.remove('busy'); }
 });
 document.addEventListener('submit', async (event) => {
   const form = event.target.closest('form[data-form]');
@@ -264,8 +286,9 @@ document.addEventListener('submit', async (event) => {
   if (!navigator.onLine) { toast('You are offline. This needs the server.'); return; }
   const button = $('button[type="submit"], button:not([type])', form);
   if (button) button.disabled = true;
+  const busy = button ? setTimeout(() => button.classList.add('busy'), 150) : null;
   try { await actions[form.dataset.form](form, event); } catch (err) { toast(err.message); }
-  finally { if (button) button.disabled = false; }
+  finally { clearTimeout(busy); if (button) { button.disabled = false; button.classList.remove('busy'); } }
 });
 
 actions.theme = () => {
@@ -617,7 +640,7 @@ async function renderAssistant(id) {
       <textarea id="goal" name="text" maxlength="600" placeholder="${esc(example)}">${esc(st.text)}</textarea>
       <div class="row section">
         <button class="primary" type="submit">Find matches</button>
-        ${native && native.startVoice ? '<button type="button" data-act="voice" aria-label="Speak your goal">🎤 Speak</button>' : ''}
+        ${native && native.startVoice ? '<button type="button" data-act="voice" aria-label="Speak your goal"><svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg>Speak</button>' : ''}
         <button type="button" class="ghost small" data-act="useExample" data-text="${esc(example)}">Use example</button>
         ${a ? '<button type="button" class="ghost small" data-act="newChat">Start over</button>' : ''}
       </div>
@@ -670,6 +693,7 @@ async function sendToAssistant(projectId, payload) {
   } finally {
     saveAssist(projectId);
     await renderAssistant(projectId);
+    playEnter($('#assist-result form') || $('#assist-result'));
   }
 }
 const currentProjectId = () => (location.hash.match(/^#\/project\/(\d+)/) || [])[1];

@@ -7,6 +7,7 @@ at least one of the recipient's devices, so the UI never claims a push that was 
 import base64
 import json
 import logging
+import os
 import sqlite3
 import time
 
@@ -21,7 +22,8 @@ _cached = {"token": "", "expires": 0.0}
 
 
 def configured() -> bool:
-    return bool(settings.firebase_credentials)
+    # The path must point at a real file, so a leftover setting never makes the UI claim push is on.
+    return bool(settings.firebase_credentials) and os.path.isfile(settings.firebase_credentials)
 
 
 def _b64(data: bytes) -> str:
