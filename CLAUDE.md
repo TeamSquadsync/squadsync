@@ -19,6 +19,7 @@ backend/
     invitations.py  draft / approve / accept / decline / join logic
     assistant.py    interpretation, the two tools, demo mode, result views
     gemini.py       small REST client for Gemini tool calling (replaceable)
+    groq.py         same loop for Groq (OpenAI-style API); used when GROQ_API_KEY is set, wins over Gemini
     seed.py         fictional demo data + demo-only reset
     events.py       live sync: WebSocket clients + broadcast("something changed")
     push.py         FCM HTTP v1 delivery + device tokens (only active with FIREBASE_CREDENTIALS)
@@ -93,7 +94,8 @@ cd android
   `dashboard`), encrypted with the Keystore key and timestamped. When the page cannot load, `OfflineScreen`
   draws them natively with a last-synced label; it reloads on reconnect; sign-out deletes the cache.
   In the web UI, actions not in `WORKS_OFFLINE` are refused while `navigator.onLine` is false.
-- Emulator QR testing: `%LOCALAPPDATA%\Android\Sdk\emulatoresources\Toren1BD.posters` has an added
+- Emulator QR testing: `%LOCALAPPDATA%\Android\Sdk\emulator
+esources\Toren1BD.posters` has an added
   `poster squadsync` block showing `squadsync_qr.png` (FINPULSE-2026); original saved as `.posters.orig`.
   Start the emulator with `-camera-back virtualscene`.
 

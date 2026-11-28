@@ -590,7 +590,7 @@ function resultHtml(project, answer) {
     <div class="card"><p>${esc(answer.narrative)}</p>
       <p class="small"><b>Next step:</b> ${esc(answer.next_step)}</p>
       <p class="small muted">Tools used: ${answer.tool_calls.map((t) => `<code>${esc(t.tool)}</code>`).join(', ') || 'none'} ·
-        mode: ${answer.mode === 'live' ? 'live Gemini' : 'demo (no AI key)'}</p></div>
+        mode: ${answer.mode === 'live' ? 'live AI' : 'demo (no AI key)'}</p></div>
     ${full ? '' : dropouts}
     <form data-form="draftSelected">${roleCards}
       ${full ? dropouts : ''}${partials}${kickoff}

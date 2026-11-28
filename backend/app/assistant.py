@@ -15,7 +15,7 @@ import uuid
 
 from fastapi import HTTPException
 
-from . import gemini, invitations, repo
+from . import gemini, groq, invitations, repo
 from .config import settings
 from .db import now
 from .matching import DAYS, Role, find_matches, fmt_hours, fmt_range, fmt_window
@@ -397,7 +397,8 @@ def _run_live(conn, user, project: dict, text: str, prev: dict | None, prev_resu
         "previous_request": ({"roles": [r["name"] for r in prev["roles"]], "window": prev["window_label"]}
                              if prev else None),
     }
-    answer = gemini.run_tool_loop(
+    provider = groq if settings.assistant_provider == "groq" else gemini
+    answer = provider.run_tool_loop(
         _SYSTEM, f"Context (from the app database):\n{json.dumps(context)}\n\nCaptain says: {text}",
         _TOOLS, execute)
     return {**state, "answer": answer}
@@ -407,9 +408,11 @@ def _run_live(conn, user, project: dict, text: str, prev: dict | None, prev_resu
 
 def mode_info() -> dict:
     live = settings.assistant_mode == "live"
-    return {"mode": settings.assistant_mode,
-            "label": f"Live · Gemini ({settings.gemini_model})" if live else "Demo mode · no AI key",
-            "detail": ("Gemini interprets your goal and chooses tool arguments. Matching is still done by app code."
+    name, model = (("Groq", settings.groq_model) if settings.assistant_provider == "groq"
+                   else ("Gemini", settings.gemini_model))
+    return {"mode": settings.assistant_mode, "provider": settings.assistant_provider,
+            "label": f"Live · {name} ({model})" if live else "Demo mode · no AI key",
+            "detail": (f"{name} interprets your goal and chooses tool arguments. Matching is still done by app code."
                        if live else
                        "Key-free demo: a deterministic parser reads your goal. Matching, drafting, approval and "
                        "the database are the real ones.")}

@@ -28,12 +28,21 @@ class Settings:
         self.demo_enabled = os.environ.get("SQUADSYNC_DEMO", "1") == "1"
         self.gemini_api_key = os.environ.get("GEMINI_API_KEY", "").strip()
         self.gemini_model = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-2.5-flash"
+        self.groq_api_key = os.environ.get("GROQ_API_KEY", "").strip()
+        self.groq_model = os.environ.get("GROQ_MODEL", "").strip() or "llama-3.3-70b-versatile"
         # Path to a Firebase service-account JSON. Empty = no remote push (the inbox still works).
         self.firebase_credentials = os.environ.get("FIREBASE_CREDENTIALS", "").strip()
 
     @property
+    def assistant_provider(self) -> str | None:
+        """Which live model to use. Groq wins if both keys are set; no key = key-free demo mode."""
+        if self.groq_api_key:
+            return "groq"
+        return "gemini" if self.gemini_api_key else None
+
+    @property
     def assistant_mode(self) -> str:
-        return "live" if self.gemini_api_key else "demo"
+        return "live" if self.assistant_provider else "demo"
 
 
 settings = Settings()

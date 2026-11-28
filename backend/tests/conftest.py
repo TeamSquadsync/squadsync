@@ -17,6 +17,7 @@ def client(tmp_path):
     settings.db_path = str(tmp_path / "test.db")
     settings.demo_enabled = True
     settings.gemini_api_key = ""
+    settings.groq_api_key = ""               # tests run the key-free demo assistant unless they say otherwise
     settings.firebase_credentials = ""       # tests never talk to the real Firebase, whatever .env says
     with TestClient(app) as c:
         yield c
