@@ -66,12 +66,23 @@ function confirmDialog(title, bodyHtml, yesLabel) {
 
 // ---------- API ---------------------------------------------------------------
 async function api(path, { method = 'GET', body, headers = {} } = {}) {
-  const res = await fetch('/api' + path, {
-    method,
-    headers: { ...(body ? { 'Content-Type': 'application/json' } : {}),
-               ...(state.token ? { Authorization: 'Bearer ' + state.token } : {}), ...headers },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  let res;
+  // Give up on a request that gets no answer, so one dead connection cannot hold up every later screen.
+  const giveUp = new AbortController();
+  const timer = setTimeout(() => giveUp.abort(), path.startsWith('/assistant') ? 90000 : 20000);
+  try {
+    res = await fetch('/api' + path, {
+      signal: giveUp.signal,
+      method,
+      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}),
+                 ...(state.token ? { Authorization: 'Bearer ' + state.token } : {}), ...headers },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    const err = new Error("Can't reach the server. Check your connection and try again.");
+    err.offline = true;                      // the request never got an answer
+    throw err;
+  } finally { clearTimeout(timer); }
   let data = null;
   try { data = await res.json(); } catch { /* empty body */ }
   if (!res.ok) {
@@ -122,7 +133,22 @@ const routes = [
 ];
 const isLiveRoute = () => routes.some(([re, , , liveOk]) => liveOk && re.test(location.hash || '#/feed'));
 
-async function router(options) {
+// Screens load one at a time. If a new navigation arrives while one is loading (for example a tapped
+// notification during start-up), it waits and then runs; an older load can never draw over a newer screen.
+let routing = null;
+let routeNext = null;
+function router(options) {
+  if (routing) { routeNext = options || {}; return routing; }
+  routing = (async () => {
+    try {
+      await showRoute(options);
+      while (routeNext) { const next = routeNext; routeNext = null; await showRoute(next); }
+    } finally { routing = null; }
+  })();
+  return routing;
+}
+
+async function showRoute(options) {
   const keepScroll = Boolean(options && options.keepScroll);
   const scrollY = window.scrollY;
   state.timers.forEach(clearInterval); state.timers = [];
@@ -132,7 +158,7 @@ async function router(options) {
     if (!state.meta) state.meta = await api('/meta');
     if (state.token && !state.user) { state.user = await api('/me'); cacheOffline('profile', state.user); }
   } catch (err) {
-    if (err.status) signOutLocal();          // the server answered: the session is not valid
+    if (!err.offline) signOutLocal();        // the server answered: the session is not valid
     else {                                   // no answer at all: the network or the server is down, not a sign-out
       view.innerHTML = `<div class="card warn"><h2>Can't reach the server</h2>
         <p class="muted">Check your connection, then try again.</p><button data-act="reload">Try again</button></div>`;
@@ -153,8 +179,8 @@ async function router(options) {
   try {
     await fn(...m.slice(1).map((x) => (x === undefined ? x : decodeURIComponent(x))));
   } catch (err) {
-    // err.status is set when the server answered; without it the request never got through.
-    view.innerHTML = err.status
+    state.lastError = `${err.name}: ${err.message}\n${err.stack || ''}`;     // for debugging from DevTools
+    view.innerHTML = !err.offline
       ? `<div class="card bad"><h2>Something went wrong</h2><p>${esc(err.message)}</p>
           <a class="btn" href="#/feed">Back to projects</a></div>`
       : `<div class="card warn"><h2>This screen needs a connection</h2>

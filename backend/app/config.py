@@ -11,7 +11,7 @@ def _load_dotenv(path: Path) -> None:
     """Tiny .env reader so we need no extra dependency. Real env vars win."""
     if not path.exists():
         return
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8-sig").splitlines():   # -sig: tolerate a BOM from Windows editors
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
