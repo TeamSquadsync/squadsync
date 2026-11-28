@@ -85,5 +85,6 @@ Reset demo data: `POST /api/demo/reset` (or the button on the sign-in screen).
 
 - Phases: 1 backend + web priority path · 2 Android shell + native features · 3 QR join, push + inbox, live
   sync, offline cache · 4 README, Mermaid diagrams, presentation outline, verification table.
-- Commit locally at the end of each phase. **Do not push** — the team pushes to their GitHub org themselves.
+- Commit locally at the end of each phase. Remote: `origin` = https://github.com/TeamSquadsync/squadsync
+  (private, org members have read access). **Push only when the user asks for it.**
 - Keep the code readable for a college hackathon team: small modules, few dependencies.
