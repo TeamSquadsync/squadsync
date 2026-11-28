@@ -1,4 +1,4 @@
-"""Read helpers that turn SQLite rows into the dicts the API returns."""
+"""Read helpers that turn database rows into the dicts the API returns."""
 import json
 import sqlite3
 
@@ -61,12 +61,42 @@ def project_roles(conn: sqlite3.Connection, project_id: int) -> list[dict]:
              "filled_at": r["filled_at"], "filled_via": r["filled_via"]} for r in rows]
 
 
+_NO_STARS = {"stars": 0, "tasks": 0, "average": None}
+
+
+def project_dicts(conn: sqlite3.Connection, rows: list, viewer_id: int | None = None) -> list[dict]:
+    """Several projects at once, using three queries in total however many projects there are.
+    (One query per project and per member is fine on a local file, but slow over a network.)"""
+    if not rows:
+        return []
+    marks = ",".join("?" * len(rows))
+    roles_by_project: dict[int, list[dict]] = {row["id"]: [] for row in rows}
+    for r in conn.execute(
+            "SELECT r.*, u.name AS member_name FROM project_roles r LEFT JOIN users u ON u.id = r.filled_by "
+            f"WHERE r.project_id IN ({marks}) ORDER BY r.position, r.id", [row["id"] for row in rows]):
+        roles_by_project[r["project_id"]].append(
+            {"id": r["id"], "name": r["name"], "required_skills": json.loads(r["required_skills"]),
+             "filled_by": r["filled_by"], "member_name": r["member_name"],
+             "filled_at": r["filled_at"], "filled_via": r["filled_via"]})
+    captains = sorted({row["captain_id"] for row in rows})
+    names = {u["id"]: u["name"] for u in conn.execute(
+        f"SELECT id, name FROM users WHERE id IN ({','.join('?' * len(captains))})", captains)}
+    stars = {r["assignee_id"]: {"stars": r["stars"], "tasks": r["tasks"], "average": round(r["stars"] / r["tasks"], 1)}
+             for r in conn.execute("SELECT assignee_id, SUM(stars) AS stars, COUNT(*) AS tasks FROM tasks "
+                                   "WHERE status = 'approved' AND stars IS NOT NULL GROUP BY assignee_id")}
+    return [_project(row, viewer_id, roles_by_project[row["id"]], names.get(row["captain_id"], ""), stars)
+            for row in rows]
+
+
 def project_dict(conn: sqlite3.Connection, row: sqlite3.Row, viewer_id: int | None = None) -> dict:
-    roles = project_roles(conn, row["id"])
-    captain = conn.execute("SELECT name FROM users WHERE id = ?", (row["captain_id"],)).fetchone()
+    return project_dicts(conn, [row], viewer_id)[0]
+
+
+def _project(row, viewer_id: int | None, roles: list[dict], captain_name: str, stars: dict) -> dict:
+    captain = {"name": captain_name}
     roster = [{"user_id": r["filled_by"], "name": r["member_name"], "role": r["name"], "role_id": r["id"],
                "is_captain": r["filled_by"] == row["captain_id"], "joined_at": r["filled_at"],
-               "via": r["filled_via"], "reputation": _reputation_summary(conn, r["filled_by"])}
+               "via": r["filled_via"], "reputation": stars.get(r["filled_by"], _NO_STARS)}
               for r in roles if r["filled_by"]]
     open_roles = [{"id": r["id"], "name": r["name"], "required_skills": r["required_skills"]}
                   for r in roles if not r["filled_by"]]

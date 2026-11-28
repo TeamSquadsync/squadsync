@@ -12,7 +12,7 @@ from fastapi import (BackgroundTasks, Depends, FastAPI, Header, HTTPException, R
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import assistant, invitations, meetings, push, repo, seed, tasks
+from . import assistant, db_mysql, invitations, meetings, push, repo, seed, tasks
 from .config import WEB_DIR, settings
 from .db import connect, database_name, get_db, init_db, integrity_errors, now, tx
 from .events import live
@@ -24,6 +24,10 @@ from .security import (bearer_token, create_session, current_user, delete_sessio
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    if database_name() == "mysql":
+        # Opening a connection to a hosted database takes a few seconds. Open some now and keep them,
+        # so the first people to use the app do not wait for it.
+        db_mysql.keep_alive()
     if settings.demo_enabled:
         conn = connect()
         try:
@@ -36,6 +40,8 @@ async def lifespan(_: FastAPI):
 
 
 def _send_reminders() -> int:
+    if database_name() == "mysql":
+        db_mysql.keep_alive()           # idle connections get closed by a hosted database; refresh them
     conn = connect()
     try:
         return meetings.send_due_reminders(conn)
@@ -332,8 +338,8 @@ def _captain_project(conn, project_id: int, user) -> dict:
 @app.get("/api/projects")
 def list_projects(q: str = "", skill: str = "", role: str = "", day: int | None = None, mine: bool = False,
                   user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
-    projects = [repo.project_dict(conn, row, user["id"])
-                for row in conn.execute("SELECT * FROM projects ORDER BY updated_at DESC, id")]
+    projects = repo.project_dicts(
+        conn, conn.execute("SELECT * FROM projects ORDER BY updated_at DESC, id").fetchall(), user["id"])
     q, skill, role = q.strip().lower(), skill.strip().lower(), role.strip().lower()
 
     def keep(p: dict) -> bool:
@@ -462,8 +468,7 @@ def recommendations(user=Depends(current_user), conn: sqlite3.Connection = Depen
     """Solo-student discovery: the same evaluate() used for teammate matching, pointed the other way."""
     me_student = repo.student(conn, user["id"])
     out = []
-    for row in conn.execute("SELECT * FROM projects ORDER BY id"):
-        project = repo.project_dict(conn, row, user["id"])
+    for project in repo.project_dicts(conn, conn.execute("SELECT * FROM projects ORDER BY id").fetchall(), user["id"]):
         if project["is_member"]:
             continue
         w = project["window"]

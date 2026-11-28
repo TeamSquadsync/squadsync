@@ -87,6 +87,15 @@ async def main():
                 await asyncio.sleep(0.15)
             raise RuntimeError("timed out: " + what + " | " + str(await js("document.querySelector('#view').textContent"))[:300])
 
+        async def settles(expr, timeout=8):
+            """True once expr holds. Polls, because a request to a remote database can take a second."""
+            end = time.time() + timeout
+            while time.time() < end:
+                if await js(f"Boolean({expr})"):
+                    return True
+                await asyncio.sleep(0.15)
+            return False
+
         def ok(name, cond, detail=""):
             steps.append(bool(cond)); print(("PASS  " if cond else "FAIL  ") + name + (f"  -- {detail}" if detail else ""))
 
@@ -135,7 +144,8 @@ async def main():
         await js("window.__bio = 'cancelled'; document.querySelector('[data-act=approve]').click()")
         await asyncio.sleep(1.0)
         ok("Approval gate: cancelled biometric sends nothing",
-           await js("__calls.some(c => c.startsWith('confirmBiometric')) && document.querySelector('#view').textContent.includes('Draft · not sent') && !document.querySelector('dialog[open]')"))
+           await settles("__calls.some(c => c.startsWith('confirmBiometric')) && document.querySelector('#view').textContent.includes('Draft · not sent') && !document.querySelector('dialog[open]')"),
+           await js("JSON.stringify([__calls.filter(c => c.startsWith('confirmBiometric')).length, document.querySelector('#view').textContent.includes('Draft · not sent'), !!document.querySelector('dialog[open]')])"))
         await js("window.__bio = 'unavailable'; document.querySelector('[data-act=approve]').click()")
         await wait("document.querySelector('dialog[open]')", "fallback confirm dialog")
         ok("Approval gate: no biometrics on the phone falls back to the confirm step", True)

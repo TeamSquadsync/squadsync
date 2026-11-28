@@ -22,8 +22,9 @@ IntegrityError = pymysql.err.IntegrityError
 # Tables in an order where every table comes after the ones it refers to.
 # Differences from the SQLite schema, and why:
 #   - Text that is indexed or has a default is VARCHAR (MySQL cannot index or default plain TEXT).
-#   - The default collation is case-insensitive, which gives emails and join codes the same
-#     "ignore upper/lower case" behaviour SQLite got from COLLATE NOCASE.
+#   - Emails and join codes are declared with a case-insensitive collation, the same "ignore
+#     upper/lower case" behaviour SQLite got from COLLATE NOCASE. It is stated explicitly because
+#     MySQL-compatible servers differ in their default (TiDB compares case-sensitively).
 #   - SQLite's partial unique indexes ("unique only where ...") do not exist in MySQL. A unique key
 #     that includes a nullable column does the same job, because MySQL lets NULLs repeat:
 #       * a student holds one slot per project: UNIQUE(project_id, filled_by), filled_by NULL = open slot
@@ -33,7 +34,7 @@ IntegrityError = pymysql.err.IntegrityError
 SCHEMA = [
     """CREATE TABLE IF NOT EXISTS users (
         id              BIGINT PRIMARY KEY AUTO_INCREMENT,
-        email           VARCHAR(190) NOT NULL UNIQUE,
+        email           VARCHAR(190) COLLATE utf8mb4_general_ci NOT NULL UNIQUE,
         password_hash   VARCHAR(255) NOT NULL,
         name            VARCHAR(120) NOT NULL,
         skills          VARCHAR(2000) NOT NULL DEFAULT '[]',
@@ -65,7 +66,7 @@ SCHEMA = [
         goal       VARCHAR(600) NOT NULL DEFAULT '',
         category   VARCHAR(80) NOT NULL DEFAULT '',
         captain_id BIGINT NOT NULL,
-        join_code  VARCHAR(64) NOT NULL UNIQUE,
+        join_code  VARCHAR(64) COLLATE utf8mb4_general_ci NOT NULL UNIQUE,
         work_day   TINYINT NOT NULL,
         work_start INT NOT NULL,
         work_end   INT NOT NULL,
@@ -323,6 +324,32 @@ def connect() -> MySQLConnection:
     return MySQLConnection(raw)
 
 
+def keep_alive(minimum: int = 4) -> None:
+    """Check every idle connection, drop the ones the server has closed and open new ones up to
+    `minimum`. Run regularly in the background (main.py), so a person's request finds a working
+    connection waiting instead of paying the few seconds it takes to open one to a hosted database."""
+    idle = []
+    while True:
+        try:
+            idle.append(_pool.get_nowait())
+        except queue.Empty:
+            break
+    alive = []
+    for raw in idle:
+        try:
+            raw.ping(reconnect=False)
+            alive.append(MySQLConnection(raw))
+        except Exception:
+            try:
+                raw.close()
+            except Exception:
+                pass
+    while len(alive) < minimum:
+        alive.append(connect())
+    for conn in alive:
+        conn.close()                                          # back into the pool
+
+
 def init_db() -> None:
     conn = connect()
     try:
@@ -337,7 +364,9 @@ def begin(conn: MySQLConnection) -> None:
     same behaviour, so the "is the role still free?" checks stay as simple and as safe as before.
     At hackathon scale one writer at a time costs nothing. For heavy traffic, replace this with
     row locks (SELECT ... FOR UPDATE) on the project being changed."""
-    got = conn.execute("SELECT GET_LOCK('squadsync_write', 20) AS got").fetchone()["got"]
+    # Lock names are shared by the whole server, so the database name is part of it: two copies of
+    # the app on one server (say, the live one and a test one) must not wait for each other.
+    got = conn.execute("SELECT GET_LOCK(CONCAT('squadsync_write:', DATABASE()), 20) AS got").fetchone()["got"]
     if got != 1:
         raise RuntimeError("The database is busy. Try again.")
     conn.in_transaction = True
@@ -349,7 +378,7 @@ def end(conn: MySQLConnection, commit: bool) -> None:
         conn.raw.commit() if commit else conn.raw.rollback()
     finally:
         conn.in_transaction = False
-        conn.execute("SELECT RELEASE_LOCK('squadsync_write')")
+        conn.execute("SELECT RELEASE_LOCK(CONCAT('squadsync_write:', DATABASE()))")
 
 
 def drop_everything() -> None:

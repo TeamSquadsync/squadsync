@@ -154,6 +154,13 @@ Reset demo data: `POST /api/demo/reset` (or the button on the sign-in screen).
   `db_mysql.SCHEMA`. MySQL has no partial unique indexes: use a unique key with a nullable column.
 - Catch `integrity_errors()` from `db.py`, never `sqlite3.IntegrityError` directly.
 - All multi-step writes go through `tx()`, which allows one writer at a time on both databases.
+- Hosted database in use: TiDB Cloud Starter (MySQL-compatible). It compares text case-sensitively by
+  default, so `email` and `join_code` carry `COLLATE utf8mb4_general_ci`; do the same for any new
+  column that must ignore case. The write lock is named per database (`squadsync_write:<db>`).
+- Every query is a network round trip (about 0.1 s). Do not query inside a loop over rows: fetch in
+  one query (see `repo.project_dicts`). `db_mysql.keep_alive` (called by the 30 s loop in `main.py`)
+  keeps idle connections open; opening one takes seconds.
+- Browser checks must poll for a result (`wait` / `settles`), never sleep a fixed time after a click.
 - `SUM()` is a Decimal in MySQL; the adapter converts it. Keep new aggregates going through `conn.execute`.
 
 ## Tasks, stars and meetings (rules to keep)

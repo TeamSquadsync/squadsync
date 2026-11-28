@@ -160,8 +160,27 @@ Run against a real MySQL 8.4.6 server on the development laptop.
 | `copy_sqlite_to_mysql.py` | 63 rows copied, every table's row count matched, a copied account signed in, new rows continued from the right ids; refuses a non-empty target without `--replace` |
 | Encrypted connection | Verified against the server's own CA; a wrong CA was refused |
 
-Not checked: a hosted MySQL service, and MySQL-compatible databases that are not MySQL itself.
-The deployed app keeps using SQLite until a `DATABASE_URL` is added in Render.
+### Checked on a hosted database (TiDB Cloud Starter, MySQL-compatible)
+
+Run from the development laptop against a hosted cluster in Singapore, over TLS verified against
+public certificate authorities.
+
+| Check | Result |
+|---|---|
+| All 42 backend tests with `SQUADSYNC_TEST_DATABASE_URL` pointing at a separate test database on the cluster | 42 of 42 (about 13 minutes: every query crosses the internet) |
+| The local server started on the hosted database, then `scripts\check-all.ps1` | All 7 groups pass: 42, 12, 22, 9, 14, 6 and 19 |
+| Both of the above running at the same time on one cluster | Pass. The write lock is named per database, so they do not block each other |
+
+Three things this run found and fixed: TiDB compares text case-sensitively by default (emails and
+join codes now state a case-insensitive collation); the write lock's name was shared across the
+whole server; idle connections were closed by the host, so the next request waited several seconds
+to reconnect (the server now refreshes its idle connections every 30 seconds).
+
+Measured from the laptop: about 0.1 s per query, 0.7 to 1.2 s for a typical screen request, about
+3.5 s to open a new connection. Not measured: the same from Render's servers.
+
+Not checked: the deployed Render service on the hosted database. It keeps using SQLite until a
+`DATABASE_URL` is added in Render.
 
 ## 🟡 Compiles only
 

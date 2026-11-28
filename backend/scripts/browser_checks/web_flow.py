@@ -88,6 +88,15 @@ async def main():
                 await asyncio.sleep(0.15)
             raise RuntimeError(f"timed out waiting for: {what}\nVIEW: " + (await js("document.querySelector('#view').textContent"))[:600])
 
+        async def settles(expr, timeout=8):
+            """True once expr holds. Polls, because a request to a remote database can take a second."""
+            end = time.time() + timeout
+            while time.time() < end:
+                if await js(f"Boolean({expr})"):
+                    return True
+                await asyncio.sleep(0.15)
+            return False
+
         async def shot(name):
             await asyncio.sleep(1.0)          # let entrance animations finish before the picture
             m = await cmd("Page.getLayoutMetrics")
@@ -129,8 +138,7 @@ async def main():
         ok("Feed lists my team and all projects", "My teams" in t and "ChainLedger" in t and "You are captain" in t)
         await js("document.querySelector('#f-skill').value='Solidity'")
         await click("#filters button[type=submit]")
-        await asyncio.sleep(0.6)
-        ok("Skill filter narrows the feed", (await js("document.querySelectorAll('#feed-list .card').length")) == 1)
+        ok("Skill filter narrows the feed", await settles("document.querySelectorAll('#feed-list .card').length === 1"))
 
         pid = await js("fetch('/api/projects?q=FinPulse',{headers:{Authorization:'Bearer '+localStorage.ss_token}}).then(r=>r.json()).then(p=>p[0].id)")
         await js(f"location.hash='#/project/{pid}'")

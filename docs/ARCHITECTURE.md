@@ -266,7 +266,7 @@ gives MySQL the same small interface the code already used and handles the diffe
 | `?` placeholders, `INSERT OR IGNORE` | `%s`, `INSERT IGNORE` | Translated automatically for every statement. |
 | "Unique only where…" indexes | A unique key that includes a nullable column | MySQL has no partial indexes, but lets NULLs repeat. For invitations a generated column `live` is 1 for draft/sent and NULL otherwise. |
 | `BEGIN IMMEDIATE` (one writer at a time) | A named lock (`GET_LOCK`) around each write transaction | Keeps the "is the role still free?" checks exactly as safe as before. |
-| `COLLATE NOCASE` on email and join code | MySQL's default case-insensitive collation | Same behaviour. |
+| `COLLATE NOCASE` on email and join code | An explicit case-insensitive collation (`utf8mb4_general_ci`) on those two columns | Same behaviour. Stated explicitly because MySQL-compatible servers differ in their default: TiDB compares case-sensitively. |
 | A new connection per request | A small pool of reused connections | Connecting to a remote database is slow. |
 
 Both run the same 42 backend tests and the same live and browser suites.

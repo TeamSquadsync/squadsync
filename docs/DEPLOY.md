@@ -26,7 +26,8 @@ redeploys. Without this file push is off and the in-app inbox still works.
 Render's free disk is wiped on every restart, so accounts disappear. Pointing the service at a
 MySQL database fixes that.
 
-1. Create a hosted MySQL 8 database with any provider that offers one, and copy its connection
+1. Create a hosted MySQL 8 database with any provider that offers one (the team's is a free TiDB
+   Cloud Starter cluster, which is MySQL-compatible; pick the region nearest the Render service), and copy its connection
    details. Make sure it accepts connections from the internet.
 2. In Render, open the **squadsync** service → **Environment** → **Add Environment Variable**:
    - Key: `DATABASE_URL`
