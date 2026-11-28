@@ -100,6 +100,13 @@ class ProfileActivity : AppCompatActivity() {
             try {
                 val me = Api.call(AppSettings.backendUrl(this@ProfileActivity), "GET", "/api/me", session.token())
                 email = me.optString("email")
+                // Reputation is earned through approved tasks; it is shown here but cannot be edited.
+                me.optJSONObject("reputation")?.let { rep ->
+                    val tasks = rep.optInt("tasks")
+                    email += if (tasks > 0) "\nReputation: ${rep.optInt("stars")} stars from $tasks approved " +
+                        "task${if (tasks == 1) "" else "s"} (average ${rep.optDouble("average")} of 5)"
+                    else "\nReputation: no stars yet. Stars come from tasks your captain approves."
+                }
                 ui.emailText.text = email
                 ui.name.setText(me.optString("name"))
                 ui.skills.setText(me.optJSONArray("skills").joined())

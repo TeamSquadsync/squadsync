@@ -67,6 +67,43 @@ def send_to_token(account: dict, device_token: str, data: dict[str, str]) -> str
     return "failed"
 
 
+def _push_one(conn: sqlite3.Connection, note: sqlite3.Row, account: dict) -> dict:
+    """Send one inbox notification to its owner's phones. Claimed first, so it is tried at most once."""
+    result = {"devices": 0, "sent": 0}
+    claimed = conn.execute("UPDATE notifications SET push_tried = 1 WHERE id = ? AND push_tried = 0",
+                           (note["id"],)).rowcount
+    if not claimed:
+        return result
+    tokens = [r["token"] for r in conn.execute("SELECT token FROM devices WHERE user_id = ?", (note["user_id"],))]
+    result["devices"] = len(tokens)
+    data = {"type": note["kind"], "title": note["title"], "body": note["body"], "route": note["route"] or "#/inbox",
+            "note_id": str(note["id"])}       # lets the phone merge this push with its own inbox-update notice
+    if note["invitation_id"]:
+        data["invitation_id"] = str(note["invitation_id"])        # older app versions open invitations by id
+    for token in tokens:
+        try:
+            outcome = send_to_token(account, token, data)
+        except Exception as exc:              # network trouble must never break the action that caused it
+            log.warning("FCM send error: %s", type(exc).__name__)
+            outcome = "failed"
+        if outcome == "sent":
+            result["sent"] += 1
+        elif outcome == "gone":
+            conn.execute("DELETE FROM devices WHERE token = ?", (token,))
+    if result["sent"]:
+        mark_pushed(conn, note["id"])
+    return result
+
+
+def _account() -> dict | None:
+    try:
+        with open(settings.firebase_credentials, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError) as exc:
+        log.warning("FIREBASE_CREDENTIALS could not be read: %s", exc)
+        return None
+
+
 def deliver_invitation(invitation_id: int) -> dict:
     """Run after an invitation was approved. Safe to call when push is not configured."""
     result = {"configured": configured(), "devices": 0, "sent": 0}
@@ -76,33 +113,27 @@ def deliver_invitation(invitation_id: int) -> dict:
     try:
         note = conn.execute("SELECT * FROM notifications WHERE invitation_id = ? AND kind = 'invitation'",
                             (invitation_id,)).fetchone()
-        if note is None:
+        account = _account() if note else None
+        if note is None or account is None:
             return result
-        tokens = [r["token"] for r in conn.execute("SELECT token FROM devices WHERE user_id = ?", (note["user_id"],))]
-        result["devices"] = len(tokens)
-        if not tokens:
-            return result
-        try:
-            with open(settings.firebase_credentials, encoding="utf-8") as f:
-                account = json.load(f)
-        except (OSError, ValueError) as exc:
-            log.warning("FIREBASE_CREDENTIALS could not be read: %s", exc)
-            return result
-        data = {"type": "invitation", "invitation_id": str(invitation_id),
-                "title": note["title"], "body": note["body"]}
-        for token in tokens:
-            try:
-                outcome = send_to_token(account, token, data)
-            except Exception as exc:              # network trouble must never break the approval
-                log.warning("FCM send error: %s", type(exc).__name__)
-                outcome = "failed"
-            if outcome == "sent":
-                result["sent"] += 1
-            elif outcome == "gone":
-                conn.execute("DELETE FROM devices WHERE token = ?", (token,))
-        if result["sent"]:
-            mark_pushed(conn, note["id"])
-        return result
+        return {**result, **_push_one(conn, note, account)}
+    finally:
+        conn.close()
+
+
+def deliver_untried() -> int:
+    """Push every recent inbox notification that has not been pushed yet (tasks, meetings, reminders).
+    Run in the background after a change. Does nothing when push is not configured."""
+    if not configured():
+        return 0
+    conn = connect()
+    try:
+        account = _account()
+        if account is None:
+            return 0
+        notes = conn.execute("SELECT * FROM notifications WHERE push_tried = 0 AND is_read = 0 "
+                             "ORDER BY id DESC LIMIT 100").fetchall()
+        return sum(_push_one(conn, note, account)["sent"] for note in notes)
     finally:
         conn.close()
 

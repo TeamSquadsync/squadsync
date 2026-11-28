@@ -29,6 +29,7 @@ Invoke-Check "Browser: main flow" @("backend\scripts\browser_checks\web_flow.py"
 Invoke-Check "Browser: native bridge contract" @("backend\scripts\browser_checks\native_bridge.py", $Url)
 Invoke-Check "Browser: QR, live sync, offline" @("backend\scripts\browser_checks\live_sync_qr_offline.py", $Url)
 Invoke-Check "Browser: role filled after preview" @("backend\scripts\browser_checks\stale_join_preview.py", $Url)
+Invoke-Check "Browser: tasks, stars, meetings" @("backend\scripts\browser_checks\tasks_meetings.py", $Url)
 
 Write-Host "`n=== Summary ===" -ForegroundColor Cyan
 $results | Format-Table -AutoSize

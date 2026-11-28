@@ -31,6 +31,8 @@ class Student:
     preferred_roles: list[str] = field(default_factory=list)
     experience: str = ""
     availability: list[tuple[int, int, int]] = field(default_factory=list)  # (day, start, end)
+    stars: int = 0            # reputation: stars earned from approved tasks
+    tasks_done: int = 0       # how many approved tasks those stars came from
 
 
 @dataclass
@@ -125,6 +127,10 @@ def evaluate(role: Role, student: Student, day: int, start: int, end: int) -> di
         evidence.append(f"Prefers the {prefers} role")
     if student.experience.strip():
         evidence.append(f"Experience: {_first_sentence(student.experience)}")
+    if student.tasks_done:
+        evidence.append(f"Reputation: {student.stars} stars from {student.tasks_done} approved "
+                        f"task{'s' if student.tasks_done != 1 else ''} "
+                        f"(average {student.stars / student.tasks_done:.1f} of 5)")
     if fit == "full":
         evidence.append(f"Available {fmt_window(day, start, end)} (whole session)")
     elif fit == "partial":
@@ -153,6 +159,8 @@ def evaluate(role: Role, student: Student, day: int, start: int, end: int) -> di
         "overlap_label": overlap_label,
         "overlap_parts": [{"start": s, "end": e} for s, e in parts],
         "matched_skills": matched,
+        "reputation": {"stars": student.stars, "tasks": student.tasks_done,
+                       "average": round(student.stars / student.tasks_done, 1) if student.tasks_done else None},
         "prefers_role": prefers,
         "availability_label": availability_label(student.availability),
         "evidence": evidence,

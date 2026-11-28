@@ -68,7 +68,7 @@ Follow the 7-step walkthrough in the README. Suggested pacing and what to say:
 | 1 | **5. Dashboard on Android** | "Team of two, one role open. Every number is a count of the records under it." |
 | 2 | **6. QR on the laptop, scan on the phone as Meera, join** | "The scan only opens a preview. She can pick only roles she qualifies for, and the server rechecks that the role is still free." |
 | 1 | **7. Airplane mode, reopen** | "Her team pass, profile and last project are cached and encrypted. It says when it last synced, and anything that needs the server is switched off." |
-| 1 | Buffer | If ahead of time: ask for a Solidity developer to show the near-miss view. |
+| 1 | Buffer | If ahead of time: ask for a Solidity developer to show the near-miss view, or show a teammate's star history (tap a name on the roster) and a meeting request. |
 
 If something fails on stage: say what failed, switch to the recording, keep the narration.
 
@@ -106,7 +106,7 @@ Show the sequence diagram in `docs/ARCHITECTURE.md`.
 - Passwords are salted and hashed; the server stores only hashes of session tokens.
 - Every write checks who is asking. Recipients cannot see drafts.
 - The phone keeps the session in the Android Keystore; the WebView can load only our backend, and
-  the native bridge exposes twelve named methods.
+  the native bridge exposes thirteen named methods.
 - Model keys and the Firebase service account stay on the server. Release builds are HTTPS only.
 - Known gaps we would close first: rate limiting, session expiry, email verification.
 
@@ -114,7 +114,7 @@ Show the sequence diagram in `docs/ARCHITECTURE.md`.
 
 Show the summary table in `docs/VERIFICATION.md`.
 
-- 98 automated checks pass, including the ten behaviours the brief asked us to test.
+- 124 automated checks pass, including the ten behaviours the brief asked us to test.
 - The live assistant was run against Groq, and remote push against Firebase.
 - The Android features were exercised on an emulator, including a real remote push through Firebase.
 - Testing found three real bugs, which we fixed.

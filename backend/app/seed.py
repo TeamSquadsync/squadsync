@@ -77,6 +77,28 @@ PROJECTS = [
 ]
 
 
+# A finished project from last semester, so the demo students have a contribution history.
+# (title, assignee email, stars or None if still open, captain's note)
+PAST_PROJECT = ("LabLink", "Book lab equipment slots without a paper register (finished last semester)",
+                "Campus tools", "neha@squadsync.demo", "LABLINK-2025", (THU, 18, 20),
+                [("Product lead", ["Product management"], "neha@squadsync.demo"),
+                 ("Frontend developer", ["React"], "kabir@squadsync.demo"),
+                 ("UI developer", ["React"], "ananya@squadsync.demo"),
+                 ("Pitch lead", ["Pitching"], "meera@squadsync.demo"),
+                 ("QA tester", ["HTML"], "rohan@squadsync.demo")])
+PAST_TASKS = [
+    ("Build the booking calendar screen", "kabir@squadsync.demo", 5, "Shipped a day early."),
+    ("Connect the calendar to the slots API", "kabir@squadsync.demo", 4, "Worked, needed one fix after review."),
+    ("Design system and shared components", "ananya@squadsync.demo", 5, "Clean and reusable."),
+    ("Equipment detail page", "ananya@squadsync.demo", 5, ""),
+    ("Final demo pitch and slides", "meera@squadsync.demo", 5, "Won the department showcase."),
+    ("User interviews with lab assistants", "meera@squadsync.demo", 4, ""),
+    ("One-page handout for judges", "meera@squadsync.demo", 5, ""),
+    ("Test the booking flow on three phones", "rohan@squadsync.demo", 3, "Done, but two days late."),
+    ("Write the bug report template", "rohan@squadsync.demo", None, ""),
+]
+
+
 def demo_accounts() -> list[dict]:
     notes = {"aarav@squadsync.demo": "Captain of FinPulse",
              "kabir@squadsync.demo": "React, Saturday 2–6 PM only",
@@ -99,17 +121,31 @@ def _insert_demo(conn: sqlite3.Connection) -> None:
         ids[email] = cur.lastrowid
         conn.executemany("INSERT INTO availability(user_id, day, start_min, end_min) VALUES (?,?,?,?)",
                          [(ids[email], d, _h(s), _h(e)) for d, s, e in slots])
-    for name, goal, category, captain, code, (day, start, end), roles in PROJECTS:
+    project_ids: dict[str, int] = {}
+    for name, goal, category, captain, code, (day, start, end), roles in PROJECTS + [PAST_PROJECT]:
         cur = conn.execute(
             "INSERT INTO projects(name, goal, category, captain_id, join_code, work_day, work_start, work_end, "
             "is_demo, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,1,?,?)",
             (name, goal, category, ids[captain], code, day, _h(start), _h(end), now(), now()))
+        project_ids[name] = cur.lastrowid
         for position, (role, skills, member) in enumerate(roles):
             conn.execute(
                 "INSERT INTO project_roles(project_id, name, required_skills, filled_by, filled_at, filled_via, "
                 "position) VALUES (?,?,?,?,?,?,?)",
                 (cur.lastrowid, role, json.dumps(skills), ids.get(member), now() if member else None,
                  ("captain" if member == captain else "seed") if member else None, position))
+
+
+    # Contribution history: approved tasks with stars on the finished project.
+    past, captain = project_ids[PAST_PROJECT[0]], ids[PAST_PROJECT[3]]
+    for index, (title, member, stars, note) in enumerate(PAST_TASKS):
+        done = f"2026-09-{10 + index:02d}T12:00:00Z"
+        conn.execute(
+            "INSERT INTO tasks(project_id, title, assignee_id, created_by, status, stars, review_note, approved_by, "
+            "created_at, submitted_at, approved_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (past, title, ids[member], captain, "approved" if stars else "open", stars, note,
+             captain if stars else None, "2026-09-01T09:00:00Z", done if stars else None,
+             done if stars else None, done))
 
 
 def seed_if_empty(conn: sqlite3.Connection) -> bool:
@@ -127,4 +163,4 @@ def reset_demo(conn: sqlite3.Connection) -> dict:
         conn.execute("DELETE FROM projects WHERE is_demo = 1")
         conn.execute("DELETE FROM users WHERE is_demo = 1")
         _insert_demo(conn)
-    return {"reset": True, "users": len(STUDENTS), "projects": len(PROJECTS)}
+    return {"reset": True, "users": len(STUDENTS), "projects": len(PROJECTS) + 1}

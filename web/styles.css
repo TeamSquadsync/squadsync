@@ -219,6 +219,17 @@ ul.facts { margin: 6px 0 0; padding-left: 18px; color: var(--muted); font-size: 
 details summary { cursor: pointer; font-weight: 600; font-size: .9rem; color: var(--muted); }
 .empty { text-align: center; color: var(--muted); padding: var(--s-5) var(--s-2); }
 
+/* Stars: amber when earned, a quiet outline colour when not. */
+.icon.star { width: 16px; height: 16px; fill: currentColor; stroke: none; color: var(--warn); vertical-align: -3px; }
+.stars { white-space: nowrap; }
+.stars .off .icon.star { color: var(--line); }
+.rep { white-space: nowrap; font-size: .875rem; }
+.rep b { margin-left: 3px; }
+.starbtn { gap: 3px; min-width: 48px; min-height: 44px; }
+.starbtn:hover:not(:disabled) { background: var(--warn-soft); border-color: var(--warn); }
+details.compose > summary { font-size: 1rem; color: var(--ink); min-height: 28px; }
+details.compose[open] > summary { margin-bottom: var(--s-2); }
+
 .tile {
   text-align: left; display: block; width: 100%; background: var(--card); border: 1px solid var(--line);
   border-radius: var(--r-lg); padding: 14px var(--s-4); min-height: 0;

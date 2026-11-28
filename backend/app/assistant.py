@@ -345,7 +345,10 @@ def _hhmm(value) -> int | None:
 def _compact(result: dict) -> dict:
     """What the model gets back: enough to explain, nothing it could misuse."""
     def brief(c):
-        return {"user_id": c["user_id"], "name": c["name"], "why": c["why"]}
+        rep = c["reputation"]
+        return {"user_id": c["user_id"], "name": c["name"], "why": c["why"],
+                "reputation": (f"{rep['stars']} stars from {rep['tasks']} approved tasks" if rep["tasks"]
+                               else "no approved tasks yet")}
     return {
         "window": result["window"]["label"] + " IST", "all_roles_covered": result["all_covered"],
         "roles": [{"role_name": r["role_name"], "required_skills": r["required_skills"],

@@ -23,8 +23,8 @@ android {
         applicationId = "app.squadsync.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.3.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         // Firebase client settings for push. All four empty = push is off and the app still builds and runs.
         buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${setting("squadsync.firebase.projectId")}\"")

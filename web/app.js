@@ -36,7 +36,7 @@ const cacheOffline = (kind, data) => { if (native && native.saveOffline) native.
 
 // Things that still make sense with no connection. Everything else needs the server to confirm.
 const WORKS_OFFLINE = new Set(['theme', 'jump', 'invBox', 'useExample', 'addRole', 'removeRow', 'addSlot',
-                               'toggleRegister', 'fillDemo', 'reload', 'openProfile', 'logout']);
+                               'toggleRegister', 'fillDemo', 'reload', 'openProfile', 'logout', 'goBack']);
 function showConnection() {
   const offline = !navigator.onLine;
   document.documentElement.classList.toggle('offline', offline);
@@ -130,6 +130,9 @@ const routes = [
   [/^#\/inbox$/, renderInbox, 'inbox', true],
   [/^#\/profile$/, renderProfile, 'profile', false],
   [/^#\/join(?:\/(.+))?$/, renderJoin, 'feed', true],
+  [/^#\/project\/(\d+)\/tasks$/, renderTasks, 'feed', true],
+  [/^#\/project\/(\d+)\/meetings$/, renderMeetings, 'feed', true],
+  [/^#\/user\/(\d+)$/, renderUser, 'feed', false],
 ];
 const isLiveRoute = () => routes.some(([re, , , liveOk]) => liveOk && re.test(location.hash || '#/feed'));
 
@@ -220,9 +223,11 @@ async function refreshUnread() {
     // In the app, a new invitation that arrives while it is open also shows as a system notification.
     // It is labelled as an inbox update: it is not a remote push.
     const newest = items.length ? items[0].id : 0;
-    if (state.lastNoteId != null && native && native.notifyInbox) {
-      items.filter((n) => n.id > state.lastNoteId && !n.is_read && n.invitation_id)
-        .forEach((n) => native.notifyInbox(n.title, n.body, String(n.invitation_id)));
+    if (state.lastNoteId != null && native) {
+      items.filter((n) => n.id > state.lastNoteId && !n.is_read).forEach((n) => {
+        if (native.notify) native.notify(n.title, n.body, n.route || '#/inbox', String(n.id));
+        else if (native.notifyInbox && n.invitation_id) native.notifyInbox(n.title, n.body, String(n.invitation_id));   // app v1.0
+      });
     }
     state.lastNoteId = newest;
   } catch { /* offline or signed out: keep the last value */ }
@@ -264,6 +269,7 @@ async function liveRefresh() {
   const active = document.activeElement;
   const typing = active && view.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
   if (typing || $('#msg') || $('input[name="role_id"]:checked')) return;
+  if ($('details.compose[open]') || $$('[data-keep]').some((el) => el.value)) return;
   await router({ keepScroll: true });
 }
 
@@ -384,7 +390,8 @@ actions.login = async (form) => {
 
 // ---------- project feed -------------------------------------------------------------
 async function renderFeed() {
-  const [recs, mine] = await Promise.all([api('/recommendations'), api('/projects?mine=true')]);
+  const [recs, mine, meetingsSoon] = await Promise.all([api('/recommendations'), api('/projects?mine=true'),
+    api('/meetings/upcoming').catch(() => [])]);
   // Offline "pass": the teams I am on, my role, the session, the roster and the join code.
   cacheOffline('pass', mine.map((p) => ({
     name: p.name, goal: p.goal, window: p.window.label, join_code: p.join_code, captain: p.captain_name,
@@ -397,6 +404,7 @@ async function renderFeed() {
       <div class="row"><a class="btn small" href="#/join">Join with code</a><a class="btn small primary" href="#/new">New project</a></div></div>
     ${mine.length ? `<div class="section"><h2>My teams</h2>${mine.map((p) => projectCard(p,
       `<div class="row section">${p.is_captain ? '<span class="pill ok">You are captain</span>' : '<span class="pill ok">Member</span>'}</div>`)).join('')}</div>` : ''}
+    ${meetingsSoon.length ? `<div class="section"><h2>Upcoming meetings</h2>${meetingsSoon.map((m) => meetingCard(m, true)).join('')}</div>` : ''}
     <div class="section"><h2>Recommended for you</h2>
       <p class="muted small">Open roles your profile qualifies for, at times you listed as available.</p>
       ${recs.length ? recs.map((r) => projectCard(r.project, `<div class="section small">
@@ -437,10 +445,14 @@ async function renderProject(id) {
         <a class="btn primary" href="#/project/${p.id}/assistant">Find teammates</a>
         <a class="btn" href="#/project/${p.id}/dashboard">Captain dashboard</a>
         <a class="btn" href="#/project/${p.id}/edit">Edit</a></div>` : ''}
+      ${p.is_member ? `<div class="row section">
+        <a class="btn" href="#/project/${p.id}/tasks">Tasks and stars</a>
+        <a class="btn" href="#/project/${p.id}/meetings">Meetings</a></div>` : ''}
     </div>
     <div class="card"><h2>Roster (${p.roster.length})</h2>
-      <ul class="plain">${p.roster.map((m) => `<li class="row between"><span><b>${esc(m.name)}</b>
-        ${m.is_captain ? '<span class="pill ok">Captain</span>' : ''}</span><span class="muted">${esc(m.role)}</span></li>`).join('')}</ul></div>
+      <ul class="plain">${p.roster.map((m) => `<li><div class="row between"><span><a href="#/user/${m.user_id}"><b>${esc(m.name)}</b></a>
+        ${m.is_captain ? '<span class="pill ok">Captain</span>' : ''}</span><span class="muted">${esc(m.role)}</span></div>
+        <div class="small">${repLabel(m.reputation)}</div></li>`).join('')}</ul></div>
     <div class="card"><h2>Open roles (${p.open_roles.length})</h2>
       ${p.open_roles.length ? `<ul class="plain">${p.open_roles.map((r) => `<li><b>${esc(r.name)}</b>
         <div class="row" style="margin-top:4px"><span class="muted small">Requires</span> ${skillPills(r.required_skills) || '<span class="muted small">no specific skill</span>'}</div></li>`).join('')}</ul>`
@@ -573,7 +585,7 @@ function candidateBlock(role, c, checked) {
   const canInvite = role.role_id != null;
   return `<label class="check" style="margin-top:10px">
     ${canInvite ? `<input type="checkbox" name="pick" value="${role.role_id}:${c.user_id}" ${checked ? 'checked' : ''}>` : ''}
-    <span><b>${esc(c.name)}</b> <span class="pill ok">Full match</span>
+    <span><a href="#/user/${c.user_id}"><b>${esc(c.name)}</b></a> <span class="pill ok">Full match</span> ${repLabel(c.reputation)}
       <br><span class="small"><b>Why this person?</b> ${esc(c.why)}</span>
       <ul class="facts">${c.evidence.map((e) => `<li>${esc(e)}</li>`).join('')}</ul></span></label>`;
 }
@@ -594,7 +606,7 @@ function resultHtml(project, answer) {
 
   const partials = r.partials.length ? `<div class="card warn"><h3>Partial matches — not fully available</h3>
       <p class="muted small">They have the skills but can attend only part of ${esc(r.window.label)}. They are not counted as covering a role.</p>
-      <ul class="plain">${r.partials.map((c) => `<li><div class="row between"><b>${esc(c.name)}</b><span class="pill warn">${esc(c.role_name)}</span></div>
+      <ul class="plain">${r.partials.map((c) => `<li><div class="row between"><span><a href="#/user/${c.user_id}"><b>${esc(c.name)}</b></a> ${repLabel(c.reputation)}</span><span class="pill warn">${esc(c.role_name)}</span></div>
         <div class="small">Overlap: <b>${esc(c.overlap_label)}</b> · ${hours(c.overlap_minutes)} of ${hours(r.window.minutes)} · <b>${c.overlap_pct}%</b> of the session</div>
         <div class="meter" role="img" aria-label="${c.overlap_pct}% of the session"><i style="width:${c.overlap_pct}%"></i></div>
         <div class="small muted" style="margin-top:4px">${esc(c.why)}</div></li>`).join('')}</ul></div>` : '';
@@ -883,7 +895,7 @@ async function renderInbox() {
   view.innerHTML = `<h1>Inbox</h1>
     <p class="muted small">In-app inbox, stored on the server. It works without push notifications. ${pushLine}
       ${phone ? `This phone: ${esc(phone.summary)}` : ''}</p>
-    ${items.length ? items.map((n) => `<a class="card link" href="${n.invitation_id ? '#/invitation/' + n.invitation_id : '#/project/' + n.project_id}">
+    ${items.length ? items.map((n) => `<a class="card link" href="${esc(n.route || (n.invitation_id ? '#/invitation/' + n.invitation_id : '#/project/' + n.project_id))}">
       <div class="row between"><h3>${esc(n.title)}</h3>${n.is_read ? '' : '<span class="pill">New</span>'}</div>
       <p class="small">${esc(n.body)}</p>
       <p class="small muted">${esc(when(n.created_at))} · ${n.channel === 'push' ? 'inbox + verified remote push' : 'inbox update (no remote push)'}</p></a>`).join('')
@@ -903,6 +915,7 @@ async function renderProfile() {
   const u = state.user = await api('/me');
   view.innerHTML = `<h1>Your profile</h1>
     <p class="muted small">${esc(u.email)} · one profile, shared by the web and the Android app. Captains are matched against exactly what you enter here.</p>
+    <div class="card"><div class="row between"><span>${repLabel(u.reputation)}</span><a class="btn small" href="#/user/${u.id}">Contribution history</a></div></div>
     <form class="card" data-form="saveProfile">
       <div class="field"><label for="u-name">Name</label><input id="u-name" name="name" required maxlength="80" value="${esc(u.name)}"></div>
       <div class="field"><label for="u-skills">Skills (comma separated)</label><input id="u-skills" name="skills" value="${esc(u.skills.join(', '))}" placeholder="React, Python, Pitching"></div>
@@ -929,7 +942,208 @@ actions.saveProfile = async (form) => {
   toast('Profile saved');
 };
 
-// ---------- join with a team code (QR scanning arrives in Phase 3) ---------------------------------
+
+// ---------- reputation (stars) -----------------------------------------------------------------
+const STAR = '<svg class="icon star" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>';
+const starsRow = (n) => `<span class="stars" role="img" aria-label="${n} of 5 stars">${STAR.repeat(n)}<span class="off">${STAR.repeat(5 - n)}</span></span>`;
+// One compact line used wherever a person is listed: average, total stars and how many tasks earned them.
+const repLabel = (rep) => (rep && rep.tasks
+  ? `<span class="rep" title="${rep.stars} stars from ${rep.tasks} approved task${rep.tasks === 1 ? '' : 's'}">${STAR}<b>${rep.average.toFixed(1)}</b><span class="muted"> · ${rep.stars} star${rep.stars === 1 ? '' : 's'} · ${rep.tasks} task${rep.tasks === 1 ? '' : 's'}</span></span>`
+  : '<span class="rep muted">No stars yet</span>');
+
+async function renderUser(id) {
+  const [u, rep] = await Promise.all([api('/users/' + id), api(`/users/${id}/reputation`)]);
+  view.innerHTML = `<a class="back" href="#/feed" data-act="goBack">← Back</a>
+    <div class="card"><h1>${esc(u.name)}</h1>
+      <p>${repLabel(rep)}</p>
+      <p class="small"><b>Skills:</b> ${skillPills(u.skills) || '<span class="muted">none listed</span>'}</p>
+      <p class="small"><b>Preferred roles:</b> ${esc(u.preferred_roles.join(', ') || 'none listed')}</p>
+      ${u.experience ? `<p class="small"><b>Experience:</b> ${esc(u.experience)}</p>` : ''}
+      <p class="small"><b>Available:</b> ${esc(u.availability.map((a) => a.label).join(', ') || 'no times listed')} IST</p></div>
+    <div class="card"><h2>Contribution history</h2>
+      <p class="muted small">Stars are awarded by a team captain when they approve a finished task. Nobody can award their own.
+        ${rep.in_progress ? `${rep.in_progress} task${rep.in_progress === 1 ? ' is' : 's are'} still in progress.` : ''}</p>
+      ${rep.history.length ? `<ul class="plain">${rep.history.map((h) => `<li>
+          <div class="row between"><b>${esc(h.title)}</b>${starsRow(h.stars)}</div>
+          <div class="small muted">${esc(h.project_name)} · approved by ${esc(h.approved_by)} · ${esc(when(h.approved_at))}</div>
+          ${h.note ? `<div class="small">“${esc(h.note)}”</div>` : ''}</li>`).join('')}</ul>`
+        : '<p class="muted">No approved tasks yet.</p>'}</div>`;
+}
+
+// ---------- tasks -----------------------------------------------------------------------------
+async function renderTasks(id) {
+  const { project: p, tasks } = await api(`/projects/${id}/tasks`);
+  const taskCard = (t) => `<div class="card ${t.status === 'submitted' ? 'warn' : t.status === 'approved' ? 'ok' : ''}">
+      <div class="row between"><h3>${esc(t.title)}</h3>
+        <span class="pill ${t.status === 'approved' ? 'ok' : t.status === 'submitted' ? 'warn' : 'plain'}">${{ open: 'To do', submitted: 'Waiting for review', approved: 'Approved' }[t.status]}</span></div>
+      ${t.description ? `<p class="small">${esc(t.description)}</p>` : ''}
+      <p class="small muted">Assigned to <a href="#/user/${t.assignee_id}">${esc(t.assignee_name)}</a></p>
+      ${t.status === 'approved' ? `<p>${t.stars ? starsRow(t.stars) : '<span class="muted small">Captain\'s own task: no stars</span>'}
+        ${t.review_note ? `<span class="small"> “${esc(t.review_note)}”</span>` : ''}</p>` : ''}
+      ${t.status === 'open' && t.review_note ? `<div class="banner warn small">Sent back: ${esc(t.review_note)}</div>` : ''}
+      ${t.can_submit ? `<button class="primary" data-act="submitTask" data-id="${t.id}">Mark as done</button>` : ''}
+      ${t.can_review ? (t.earns_stars ? `<div class="stack">
+          <label for="note-${t.id}">Note for ${esc(t.assignee_name.split(' ')[0])} (optional)</label>
+          <input id="note-${t.id}" data-keep maxlength="300" placeholder="What was good, or what to fix">
+          <div class="row"><span class="small"><b>Approve and award</b></span>
+            ${[1, 2, 3, 4, 5].map((n) => `<button class="small starbtn" data-act="awardStars" data-id="${t.id}" data-stars="${n}"
+              data-name="${esc(t.assignee_name)}" data-title="${esc(t.title)}" aria-label="Approve with ${n} star${n === 1 ? '' : 's'}">${n}${STAR}</button>`).join('')}</div>
+          <div class="row"><button class="small" data-act="returnTask" data-id="${t.id}">Send back for more work</button></div></div>`
+        : `<button data-act="awardStars" data-id="${t.id}" data-stars="" data-name="" data-title="${esc(t.title)}">Mark approved (your own task earns no stars)</button>`) : ''}
+      ${t.can_delete ? `<div class="row end"><button class="small ghost danger" data-act="deleteTask" data-id="${t.id}">Remove task</button></div>` : ''}
+    </div>`;
+  const group = (title, hint, items) => (items.length ? `<div class="section"><h2>${title} (${items.length})</h2>
+      ${hint ? `<p class="muted small">${hint}</p>` : ''}${items.map(taskCard).join('')}</div>` : '');
+  const by = (status) => tasks.filter((t) => t.status === status);
+  view.innerHTML = `<a class="back" href="#/project/${p.id}">← ${esc(p.name)}</a>
+    <h1>Tasks</h1>
+    <p class="muted small">The captain assigns a task, the teammate marks it done, and the captain approves it with 1 to 5 stars.
+      Stars build each person's contribution history.</p>
+    ${p.is_captain ? `<details class="card compose"><summary>Assign a task</summary>
+      <form data-form="createTask" data-project="${p.id}" class="section">
+        <div class="field"><label for="t-title">Task</label><input id="t-title" name="title" required maxlength="120" placeholder="e.g. Build the login screen"></div>
+        <div class="field"><label for="t-desc">Details (optional)</label><input id="t-desc" name="description" maxlength="600"></div>
+        <div class="field"><label for="t-who">Assign to</label><select id="t-who" name="assignee_id">${p.roster.map((m) =>
+          `<option value="${m.user_id}">${esc(m.name)} · ${esc(m.role)}</option>`).join('')}</select></div>
+        <button class="primary" type="submit">Assign task</button></form></details>` : ''}
+    ${group('Waiting for review', p.is_captain ? 'Check the work, then approve it with stars or send it back.' : 'The captain will review these.', by('submitted'))}
+    ${group('To do', '', by('open'))}
+    ${group('Approved', '', by('approved'))}
+    ${tasks.length ? '' : `<div class="card empty">${p.is_captain ? 'No tasks yet. Assign the first one above.' : 'No tasks yet. The captain assigns them.'}</div>`}`;
+}
+actions.goBack = () => { if (history.length > 1) history.back(); else location.hash = '#/feed'; };
+actions.createTask = async (form) => {
+  const f = new FormData(form);
+  await api(`/projects/${form.dataset.project}/tasks`, { method: 'POST', body: {
+    title: f.get('title'), description: f.get('description'), assignee_id: Number(f.get('assignee_id')) } });
+  toast('Task assigned');
+  await renderTasks(form.dataset.project);
+};
+actions.submitTask = async (el) => {
+  await api(`/tasks/${el.dataset.id}/submit`, { method: 'POST' });
+  toast('Marked as done. The captain will review it.');
+  await renderTasks(currentProjectId());
+};
+actions.awardStars = async (el) => {
+  const stars = Number(el.dataset.stars) || null;
+  const note = ($('#note-' + el.dataset.id) || {}).value || '';
+  const ok = await confirmDialog(stars ? `Award ${stars} star${stars === 1 ? '' : 's'} to ${el.dataset.name}?` : 'Mark this task approved?',
+    `<p>For “${esc(el.dataset.title)}”.</p>${stars ? '<p class="muted small">Stars stay in their contribution history and cannot be changed later.</p>' : ''}`,
+    stars ? 'Approve and award' : 'Approve');
+  if (!ok) return;
+  await api(`/tasks/${el.dataset.id}/approve`, { method: 'POST', body: { stars, note } });
+  toast(stars ? `Approved with ${stars} star${stars === 1 ? '' : 's'}` : 'Approved');
+  await renderTasks(currentProjectId());
+};
+actions.returnTask = async (el) => {
+  const note = ($('#note-' + el.dataset.id) || {}).value || '';
+  if (!(await confirmDialog('Send this task back?', '<p>It returns to “To do” with your note. No stars are awarded.</p>', 'Send back'))) return;
+  await api(`/tasks/${el.dataset.id}/return`, { method: 'POST', body: { note } });
+  await renderTasks(currentProjectId());
+};
+actions.deleteTask = async (el) => {
+  if (!(await confirmDialog('Remove this task?', '<p>It disappears for the whole team.</p>', 'Remove'))) return;
+  await api('/tasks/' + el.dataset.id, { method: 'DELETE' });
+  await renderTasks(currentProjectId());
+};
+
+// ---------- meetings --------------------------------------------------------------------------
+const MEET_NEW = 'https://meet.google.com/new';
+const localInput = (date) => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+function meetingTiming(m) {
+  if (m.status !== 'scheduled' || m.is_over) return '';
+  if (m.starts_in_min <= 0) return '<span class="pill warn">Happening now</span>';
+  if (m.starts_in_min <= 60) return `<span class="pill warn">Starts in ${m.starts_in_min} min</span>`;
+  return '';
+}
+function meetingCard(m, withProject) {
+  const tone = { requested: 'warn', scheduled: 'ok', declined: 'plain', cancelled: 'plain' }[m.status];
+  const label = { requested: 'Waiting for the captain', scheduled: m.is_over ? 'Finished' : 'Scheduled', declined: 'Declined', cancelled: 'Cancelled' }[m.status];
+  const linkBox = `<div class="row"><input id="link-${m.id}" data-keep aria-label="Google Meet link" placeholder="https://meet.google.com/abc-defg-hij" style="flex:1;min-width:180px">
+      <a class="small" href="${MEET_NEW}" target="_blank" rel="noopener">Create a Meet link</a></div>`;
+  return `<div class="card ${m.status === 'scheduled' && !m.is_over ? 'ok' : m.status === 'requested' ? 'warn' : ''}">
+    <div class="row between"><h3>${esc(m.topic)}</h3><span class="row">${meetingTiming(m)}<span class="pill ${m.is_over ? 'plain' : tone}">${label}</span></span></div>
+    <p class="small"><b>${esc(m.when_label)}</b> · ${m.duration_min} min · <span class="pill plain">${esc(m.purpose_label)}</span></p>
+    <p class="small muted">${withProject ? `<a href="#/project/${m.project_id}/meetings">${esc(m.project_name)}</a> · ` : ''}Requested by ${esc(m.requester_name)}${m.task_title ? ` · about “${esc(m.task_title)}”` : ''}</p>
+    ${m.status === 'scheduled' && !m.is_over && m.meet_link ? `<a class="btn primary" href="${esc(m.meet_link)}" target="_blank" rel="noopener">Join Google Meet</a>` : ''}
+    ${m.status === 'scheduled' && !m.is_over && !m.meet_link ? `<p class="small muted">No Meet link yet.${m.can_set_link ? '' : ' The captain or requester will add it.'}</p>` : ''}
+    ${m.can_decide ? `<div class="stack"><label for="link-${m.id}">Meet link (you can add it now or later)</label>${linkBox}
+        <div class="row"><button class="primary" data-act="acceptMeeting" data-id="${m.id}">Accept and schedule</button>
+          <button data-act="declineMeeting" data-id="${m.id}">Decline</button></div></div>` : ''}
+    ${!m.can_decide && m.can_set_link && !m.meet_link ? `<div class="stack">${linkBox}
+        <div class="row"><button class="small" data-act="saveMeetLink" data-id="${m.id}">Save link</button></div></div>` : ''}
+    ${m.can_cancel ? `<div class="row end"><button class="small ghost danger" data-act="cancelMeeting" data-id="${m.id}">Cancel meeting</button></div>` : ''}
+  </div>`;
+}
+
+async function renderMeetings(id) {
+  const { project: p, meetings, purposes, tasks } = await api(`/projects/${id}/meetings`);
+  const start = new Date(Date.now() + 60 * 60000); start.setMinutes(Math.ceil(start.getMinutes() / 15) * 15, 0, 0);
+  const upcoming = meetings.filter((m) => m.status === 'scheduled' && !m.is_over).reverse();
+  const waiting = meetings.filter((m) => m.status === 'requested' && !m.is_over);
+  const rest = meetings.filter((m) => !upcoming.includes(m) && !waiting.includes(m));
+  const group = (title, hint, items) => (items.length ? `<div class="section"><h2>${title} (${items.length})</h2>
+      ${hint ? `<p class="muted small">${hint}</p>` : ''}${items.map((m) => meetingCard(m, false)).join('')}</div>` : '');
+  view.innerHTML = `<a class="back" href="#/project/${p.id}">← ${esc(p.name)}</a>
+    <h1>Meetings</h1>
+    <p class="muted small">Anyone on the team can ask for a Google Meet session. ${p.is_captain
+      ? 'As captain, your own requests are scheduled straight away and you accept or decline the others.'
+      : 'The captain accepts or declines.'} Everyone is notified, and reminded 15 minutes before. Times are India Standard Time.</p>
+    <details class="card compose"><summary>Request a meeting</summary>
+      <form data-form="requestMeeting" data-project="${p.id}" class="section">
+        <div class="field"><label for="m-topic">Topic</label><input id="m-topic" name="topic" required maxlength="120" placeholder="e.g. Review the pitch deck"></div>
+        <div class="grid field">
+          <div><label for="m-purpose">What it is for</label><select id="m-purpose" name="purpose">${Object.entries(purposes).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></div>
+          <div><label for="m-task">About a task (optional)</label><select id="m-task" name="task_id"><option value="">No specific task</option>${tasks.map((t) => `<option value="${t.id}">${esc(t.title)}</option>`).join('')}</select></div>
+        </div>
+        <div class="grid field">
+          <div><label for="m-when">Date and time</label><input id="m-when" name="starts_at" type="datetime-local" required value="${localInput(start)}" min="${localInput(new Date())}"></div>
+          <div><label for="m-long">Length</label><select id="m-long" name="duration_min">${[15, 30, 45, 60, 90].map((n) => `<option value="${n}" ${n === 30 ? 'selected' : ''}>${n} minutes</option>`).join('')}</select></div>
+        </div>
+        <div class="field"><label for="m-link">Google Meet link (optional, can be added later)</label>
+          <input id="m-link" name="meet_link" placeholder="https://meet.google.com/abc-defg-hij" maxlength="200">
+          <p class="small muted" style="margin-top:6px"><a href="${MEET_NEW}" target="_blank" rel="noopener">Create a Google Meet link</a>: it opens Google Meet, which starts a new meeting. Copy its link and paste it here.</p></div>
+        <button class="primary" type="submit">${p.is_captain ? 'Schedule meeting' : 'Send request to the captain'}</button></form></details>
+    ${group('Waiting for the captain', p.is_captain ? 'Accept to schedule it and notify the team, or decline.' : '', waiting)}
+    ${group('Upcoming', '', upcoming)}
+    ${group('Past and closed', '', rest)}
+    ${meetings.length ? '' : '<div class="card empty">No meetings yet. Request the first one above.</div>'}`;
+}
+actions.requestMeeting = async (form) => {
+  const f = new FormData(form);
+  const when = new Date(f.get('starts_at'));
+  if (Number.isNaN(when.getTime())) { toast('Pick a date and time'); return; }
+  const m = await api(`/projects/${form.dataset.project}/meetings`, { method: 'POST', body: {
+    topic: f.get('topic'), purpose: f.get('purpose'), starts_at: when.toISOString(),
+    duration_min: Number(f.get('duration_min')), meet_link: f.get('meet_link').trim(),
+    task_id: f.get('task_id') ? Number(f.get('task_id')) : null } });
+  toast(m.status === 'scheduled' ? 'Meeting scheduled. The team has been notified.' : 'Request sent to the captain');
+  await renderMeetings(form.dataset.project);
+};
+const meetLinkFor = (id) => (($('#link-' + id) || {}).value || '').trim();
+const redrawMeetings = () => (currentProjectId() && location.hash.endsWith('/meetings') ? renderMeetings(currentProjectId()) : router({ keepScroll: true }));
+actions.acceptMeeting = async (el) => {
+  await api(`/meetings/${el.dataset.id}/accept`, { method: 'POST', body: { meet_link: meetLinkFor(el.dataset.id) } });
+  toast('Scheduled. The team has been notified.');
+  await redrawMeetings();
+};
+actions.declineMeeting = async (el) => {
+  if (!(await confirmDialog('Decline this meeting request?', '<p>The person who asked is told, and can propose another time.</p>', 'Decline'))) return;
+  await api(`/meetings/${el.dataset.id}/decline`, { method: 'POST' });
+  await redrawMeetings();
+};
+actions.saveMeetLink = async (el) => {
+  await api(`/meetings/${el.dataset.id}/link`, { method: 'PUT', body: { meet_link: meetLinkFor(el.dataset.id) } });
+  toast('Link saved');
+  await redrawMeetings();
+};
+actions.cancelMeeting = async (el) => {
+  if (!(await confirmDialog('Cancel this meeting?', '<p>If it was scheduled, the team is told.</p>', 'Cancel meeting'))) return;
+  await api(`/meetings/${el.dataset.id}/cancel`, { method: 'POST' });
+  await redrawMeetings();
+};
+
+// ---------- join with a team code ---------------------------------------------------------------
 async function renderJoin(code) {
   let preview = null; let error = null;
   if (code) { try { preview = await api('/join/' + encodeURIComponent(code)); } catch (err) { error = err.message; } }
@@ -964,8 +1178,9 @@ window.onQrResult = (text) => {
   if (location.hash === next) router(); else location.hash = next;     // preview first; joining needs a confirm
 };
 window.onQrError = (message) => toast(message);
-// A tapped notification opens the invitation it is about.
+// A tapped notification opens the screen it is about.
 window.openInvitation = (id) => { location.hash = '#/invitation/' + Number(id); };
+window.openRoute = (route) => { if (/^#\/[\w/-]{1,80}$/.test(String(route))) location.hash = route; };
 
 actions.lookupCode = (form) => {
   const next = '#/join/' + encodeURIComponent(new FormData(form).get('code').trim());

@@ -17,6 +17,9 @@ backend/
     matching.py     PURE deterministic matching + time formatting (no DB, no AI)
     repo.py         DB read helpers (users, projects, rosters)
     invitations.py  draft / approve / accept / decline / join logic
+    tasks.py        tasks + star reputation (counted from approved tasks, never stored)
+    meetings.py     meeting requests, Meet link, 15-minute reminders
+    inbox.py        notify(): the one place that writes inbox notifications (each has a `route`)
     assistant.py    interpretation, the two tools, demo mode, result views
     gemini.py       small REST client for Gemini tool calling (replaceable)
     groq.py         same loop for Groq (OpenAI-style API); used when GROQ_API_KEY is set, wins over Gemini
@@ -72,7 +75,7 @@ cd android
   `AppSettings`, `Api`.
 - Bridge contract (`window.SquadSyncNative`, used in `web/app.js`): `getToken`, `getTheme`, `setTheme`,
   `openProfile`, `startVoice`, `confirmBiometric`, `onLogout`, `requireLogin`, `scanQr`, `saveOffline`,
-  `notifyInbox`, `pushStatus`. Native calls back into `window.onVoiceResult(text)`, `onVoiceError(msg)`,
+  `notifyInbox`, `notify`, `pushStatus`. Native calls back into `window.onVoiceResult(text)`, `onVoiceError(msg)`,
   `onBiometricResult(ok, why)`, `onProfileChanged()`, `onQrResult(text)`, `onQrError(msg)`,
   `openInvitation(id)`.
   Add a method only when the web UI needs one; every method must go through `bridgeAllowed()`.
@@ -138,6 +141,24 @@ Reset demo data: `POST /api/demo/reset` (or the button on the sign-in screen).
   filled, then profile evidence + shared hours.
 - Demo rows carry `is_demo=1`; the reset touches only those rows.
 - Secrets live only in `.env` (git-ignored). Never put keys in `web/` or the Android source.
+
+## Tasks, stars and meetings (rules to keep)
+
+- Stars: awarded only in `tasks.approve` by the captain, 1-5, for a `submitted` task, once (conditional
+  update). Captain's own task: approved with `stars = NULL`. Approved tasks are never deleted.
+  Reputation is always counted from `tasks`; do not add a stored total. It is shown as match evidence
+  (`evaluate` adds a "Reputation: ..." line) and must not change eligibility or ranking.
+- Meetings: member request -> `requested`; captain accepts -> `scheduled` (+ team notified) or declines.
+  Captain's own request is `scheduled` at once. `meet_link` must match `https://meet.google.com/...`;
+  it is pasted by a person (no Calendar API). `starts_at` is UTC; show it with `when_label` (IST).
+- Reminders: `meetings.send_due_reminders` (background loop every 30 s in `main.py`, and on every inbox
+  load) claims a meeting with `reminded_at` before notifying. One reminder per member per meeting.
+- Every notification has a `route` (screen to open). Push sends each notification at most once
+  (`push_tried`) with `route` and `note_id`. Android: `Notifier` opens the route; several notifications
+  are grouped and the group opens `#/inbox`.
+- New web routes: `#/project/:id/tasks`, `#/project/:id/meetings`, `#/user/:id`. Open `details.compose`
+  forms and `[data-keep]` inputs with text stop live refresh from redrawing under the user.
+- Demo history: seed project LabLink (finished) gives Kabir, Ananya, Meera and Rohan approved tasks.
 
 ## Visual design (keep it consistent)
 

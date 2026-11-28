@@ -64,6 +64,15 @@ class NativeBridge(private val host: MainActivity) {
         }
     }
 
+    /** Same as notifyInbox, for any kind of inbox item. Tapping it opens `route` (one of our own screens). */
+    @JavascriptInterface
+    fun notify(title: String, body: String, route: String, key: String) {
+        if (host.bridgeAllowed()) {
+            Notifier.show(host.applicationContext, Notifier.Source.INBOX, title, body, null,
+                route = route, key = key.toIntOrNull())
+        }
+    }
+
     /** {"summary": "..."}: one sentence about push on this phone, for the inbox screen. */
     @JavascriptInterface
     fun pushStatus(): String = JSONObject().put("summary", Push.summary(host.applicationContext)).toString()

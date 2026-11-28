@@ -89,6 +89,7 @@ class PushService : FirebaseMessagingService() {
         val data = message.data
         if (SessionStore(applicationContext).token() == null) return        // signed out: show nothing
         Notifier.show(applicationContext, Notifier.Source.PUSH,
-            data["title"] ?: "SquadSync", data["body"].orEmpty(), data["invitation_id"]?.toIntOrNull())
+            data["title"] ?: "SquadSync", data["body"].orEmpty(), data["invitation_id"]?.toIntOrNull(),
+            route = data["route"], key = data["note_id"]?.toIntOrNull())
     }
 }

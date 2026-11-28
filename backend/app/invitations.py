@@ -10,20 +10,14 @@ from fastapi import HTTPException
 
 from . import repo
 from .db import now, tx
+from .inbox import notify as _notify
 from .matching import Role, evaluate, fmt_window
-
-
-def _notify(conn, user_id: int, kind: str, title: str, body: str, invitation_id=None, project_id=None) -> None:
-    # INSERT OR IGNORE + the unique index: the same event can never land in an inbox twice.
-    conn.execute(
-        "INSERT OR IGNORE INTO notifications(user_id, kind, title, body, invitation_id, project_id, created_at) "
-        "VALUES (?,?,?,?,?,?,?)", (user_id, kind, title, body, invitation_id, project_id, now()))
 
 
 def default_message(captain_name: str, project: dict, role_name: str, cand: dict, window_label: str,
                     note: str = "") -> str:
     first = cand["name"].split()[0]
-    facts = "; ".join(e for e in cand["evidence"] if not e.startswith("Available"))
+    facts = "; ".join(e for e in cand["evidence"] if not e.startswith(("Available", "Reputation")))
     text = (f"Hi {first}, I'm {captain_name}, captain of {project['name']}"
             + (f" ({project['goal']})" if project["goal"] else "") + ". "
             f"We need a {role_name} for our working session on {window_label} IST. "

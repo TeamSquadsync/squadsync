@@ -20,19 +20,31 @@ def user_public(conn: sqlite3.Connection, row: sqlite3.Row, with_email: bool = F
         "preferred_roles": json.loads(row["preferred_roles"]),
         "experience": row["experience"],
         "availability": availability_of(conn, row["id"]),
+        "reputation": _reputation_summary(conn, row["id"]),
     }
     if with_email:
         data["email"] = row["email"]
     return data
 
 
+def _reputation_summary(conn: sqlite3.Connection, user_id: int) -> dict:
+    r = conn.execute("SELECT COALESCE(SUM(stars), 0) AS stars, COUNT(*) AS tasks FROM tasks "
+                     "WHERE assignee_id = ? AND status = 'approved' AND stars IS NOT NULL", (user_id,)).fetchone()
+    return {"stars": r["stars"], "tasks": r["tasks"],
+            "average": round(r["stars"] / r["tasks"], 1) if r["tasks"] else None}
+
+
 def all_students(conn: sqlite3.Connection) -> list[Student]:
     slots: dict[int, list[tuple[int, int, int]]] = {}
     for r in conn.execute("SELECT user_id, day, start_min, end_min FROM availability"):
         slots.setdefault(r["user_id"], []).append((r["day"], r["start_min"], r["end_min"]))
+    earned = {r["assignee_id"]: (r["stars"], r["tasks"]) for r in conn.execute(
+        "SELECT assignee_id, SUM(stars) AS stars, COUNT(*) AS tasks FROM tasks "
+        "WHERE status = 'approved' AND stars IS NOT NULL GROUP BY assignee_id")}
     return [Student(id=u["id"], name=u["name"], skills=json.loads(u["skills"]),
                     preferred_roles=json.loads(u["preferred_roles"]), experience=u["experience"],
-                    availability=slots.get(u["id"], []))
+                    availability=slots.get(u["id"], []),
+                    stars=earned.get(u["id"], (0, 0))[0], tasks_done=earned.get(u["id"], (0, 0))[1])
             for u in conn.execute("SELECT * FROM users ORDER BY id")]
 
 
@@ -54,7 +66,8 @@ def project_dict(conn: sqlite3.Connection, row: sqlite3.Row, viewer_id: int | No
     captain = conn.execute("SELECT name FROM users WHERE id = ?", (row["captain_id"],)).fetchone()
     roster = [{"user_id": r["filled_by"], "name": r["member_name"], "role": r["name"], "role_id": r["id"],
                "is_captain": r["filled_by"] == row["captain_id"], "joined_at": r["filled_at"],
-               "via": r["filled_via"]} for r in roles if r["filled_by"]]
+               "via": r["filled_via"], "reputation": _reputation_summary(conn, r["filled_by"])}
+              for r in roles if r["filled_by"]]
     open_roles = [{"id": r["id"], "name": r["name"], "required_skills": r["required_skills"]}
                   for r in roles if not r["filled_by"]]
     member_ids = {m["user_id"] for m in roster} | {row["captain_id"]}

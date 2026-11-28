@@ -1,4 +1,5 @@
 """SquadSync API. Also serves the vanilla web UI from /web at the site root."""
+import asyncio
 import json
 import re
 import secrets
@@ -11,7 +12,7 @@ from fastapi import (BackgroundTasks, Depends, FastAPI, Header, HTTPException, R
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import assistant, invitations, push, repo, seed
+from . import assistant, invitations, meetings, push, repo, seed, tasks
 from .config import WEB_DIR, settings
 from .db import connect, get_db, init_db, now, tx
 from .events import live
@@ -29,7 +30,33 @@ async def lifespan(_: FastAPI):
             seed.seed_if_empty(conn)
         finally:
             conn.close()
+    reminders = asyncio.create_task(_reminder_loop())
     yield
+    reminders.cancel()
+
+
+def _send_reminders() -> int:
+    conn = connect()
+    try:
+        return meetings.send_due_reminders(conn)
+    finally:
+        conn.close()
+
+
+async def _reminder_loop() -> None:
+    """Every 30 seconds: send the 15-minute reminder for any meeting that is due, push it, and nudge
+    open clients. Reminders are also checked whenever someone loads their inbox, so a server that
+    was asleep catches up as soon as anyone opens the app."""
+    while True:
+        try:
+            if await asyncio.to_thread(_send_reminders):
+                await asyncio.to_thread(push.deliver_untried)
+                await live.broadcast("meeting reminder")
+        except asyncio.CancelledError:
+            raise
+        except Exception:               # a failed pass must not stop future reminders
+            pass
+        await asyncio.sleep(30)
 
 
 app = FastAPI(title="SquadSync", lifespan=lifespan)
@@ -148,6 +175,30 @@ class ConfirmBody(BaseModel):
     confirm: bool = False
 
 
+class TaskBody(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=600)
+    assignee_id: int
+
+
+class ReviewBody(BaseModel):
+    stars: int | None = Field(default=None, ge=1, le=5)
+    note: str = Field(default="", max_length=300)
+
+
+class MeetingBody(BaseModel):
+    topic: str = Field(min_length=1, max_length=120)
+    purpose: str = "update"
+    starts_at: str                              # ISO date-time with a time zone
+    duration_min: int = Field(default=30, ge=10, le=240)
+    meet_link: str = Field(default="", max_length=200)
+    task_id: int | None = None
+
+
+class MeetingLinkBody(BaseModel):
+    meet_link: str = Field(default="", max_length=200)
+
+
 class DeviceBody(BaseModel):
     token: str = Field(min_length=20, max_length=4096)
     platform: str = Field(default="android", max_length=20)
@@ -252,6 +303,14 @@ def get_user(user_id: int, user=Depends(current_user), conn: sqlite3.Connection 
     if row is None:
         raise HTTPException(404, "Student not found")
     return repo.user_public(conn, row)
+
+
+@app.get("/api/users/{user_id}/reputation")
+def get_reputation(user_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Stars and the contribution history behind them. Visible to any signed-in student."""
+    if conn.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone() is None:
+        raise HTTPException(404, "Student not found")
+    return tasks.reputation(conn, user_id)
 
 
 # ---------- projects -----------------------------------------------------------
@@ -419,6 +478,109 @@ def recommendations(user=Depends(current_user), conn: sqlite3.Connection = Depen
     return out
 
 
+# ---------- tasks and stars ----------------------------------------------------------
+
+def _member_project(conn, project_id: int, user) -> dict:
+    project = _project_or_404(conn, project_id, user)
+    if not project["is_member"]:
+        raise HTTPException(403, "Only people on this team can see this")
+    return project
+
+
+@app.get("/api/projects/{project_id}/tasks")
+def list_tasks(project_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    project = _member_project(conn, project_id, user)
+    return {"project": project, "tasks": tasks.list_tasks(conn, project, user["id"])}
+
+
+@app.post("/api/projects/{project_id}/tasks")
+def create_task(project_id: int, body: TaskBody, background: BackgroundTasks, user=Depends(current_user),
+                conn: sqlite3.Connection = Depends(get_db)):
+    project = _member_project(conn, project_id, user)
+    background.add_task(push.deliver_untried)
+    return tasks.create(conn, user, project, body.title, body.description, body.assignee_id)
+
+
+@app.post("/api/tasks/{task_id}/submit")
+def submit_task(task_id: int, background: BackgroundTasks, user=Depends(current_user),
+                conn: sqlite3.Connection = Depends(get_db)):
+    background.add_task(push.deliver_untried)
+    return tasks.submit(conn, user, task_id)
+
+
+@app.post("/api/tasks/{task_id}/approve")
+def approve_task(task_id: int, body: ReviewBody, background: BackgroundTasks, user=Depends(current_user),
+                 conn: sqlite3.Connection = Depends(get_db)):
+    """Captain only. This is where stars are awarded."""
+    background.add_task(push.deliver_untried)
+    return tasks.approve(conn, user, task_id, body.stars, body.note)
+
+
+@app.post("/api/tasks/{task_id}/return")
+def return_task(task_id: int, body: ReviewBody, background: BackgroundTasks, user=Depends(current_user),
+                conn: sqlite3.Connection = Depends(get_db)):
+    background.add_task(push.deliver_untried)
+    return tasks.send_back(conn, user, task_id, body.note)
+
+
+@app.delete("/api/tasks/{task_id}")
+def delete_task(task_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    tasks.delete(conn, user, task_id)
+    return {"ok": True}
+
+
+# ---------- meeting requests ------------------------------------------------------------
+
+@app.get("/api/projects/{project_id}/meetings")
+def list_meetings(project_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    project = _member_project(conn, project_id, user)
+    return {"project": project, "meetings": meetings.list_for_project(conn, project, user["id"]),
+            "purposes": meetings.PURPOSES,
+            "tasks": [{"id": t["id"], "title": t["title"]} for t in tasks.list_tasks(conn, project, user["id"])]}
+
+
+@app.post("/api/projects/{project_id}/meetings")
+def request_meeting(project_id: int, body: MeetingBody, background: BackgroundTasks, user=Depends(current_user),
+                    conn: sqlite3.Connection = Depends(get_db)):
+    project = _member_project(conn, project_id, user)
+    background.add_task(push.deliver_untried)
+    return meetings.request(conn, user, project, body.topic, body.purpose, body.starts_at, body.duration_min,
+                            body.meet_link, body.task_id)
+
+
+@app.get("/api/meetings/upcoming")
+def upcoming_meetings(user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    return meetings.upcoming_for_user(conn, user["id"])
+
+
+@app.post("/api/meetings/{meeting_id}/accept")
+def accept_meeting(meeting_id: int, body: MeetingLinkBody, background: BackgroundTasks, user=Depends(current_user),
+                   conn: sqlite3.Connection = Depends(get_db)):
+    background.add_task(push.deliver_untried)
+    return meetings.decide(conn, user, meeting_id, True, body.meet_link)
+
+
+@app.post("/api/meetings/{meeting_id}/decline")
+def decline_meeting(meeting_id: int, background: BackgroundTasks, user=Depends(current_user),
+                    conn: sqlite3.Connection = Depends(get_db)):
+    background.add_task(push.deliver_untried)
+    return meetings.decide(conn, user, meeting_id, False)
+
+
+@app.put("/api/meetings/{meeting_id}/link")
+def set_meeting_link(meeting_id: int, body: MeetingLinkBody, background: BackgroundTasks, user=Depends(current_user),
+                     conn: sqlite3.Connection = Depends(get_db)):
+    background.add_task(push.deliver_untried)
+    return meetings.set_link(conn, user, meeting_id, body.meet_link)
+
+
+@app.post("/api/meetings/{meeting_id}/cancel")
+def cancel_meeting(meeting_id: int, background: BackgroundTasks, user=Depends(current_user),
+                   conn: sqlite3.Connection = Depends(get_db)):
+    background.add_task(push.deliver_untried)
+    return meetings.cancel(conn, user, meeting_id)
+
+
 # ---------- joining with a team code (QR in Phase 3) ---------------------------
 
 @app.get("/api/join/{code}")
@@ -543,6 +705,7 @@ def decline_invitation(inv_id: int, user=Depends(current_user), conn: sqlite3.Co
 
 @app.get("/api/notifications")
 def list_notifications(user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    meetings.send_due_reminders(conn)        # catch up on reminders if the background loop was asleep
     rows = conn.execute("SELECT * FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 100",
                         (user["id"],)).fetchall()
     items = [dict(r) for r in rows]

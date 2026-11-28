@@ -13,6 +13,15 @@ explains why, drafts invitations, and sends nothing until the captain approves.
 - **Backend** (Python, FastAPI, SQLite): one database for both clients. A change made on one client
   shows up on the other.
 
+Once a team exists, two more features keep it working:
+
+- **Tasks and star-based reputation.** The captain assigns tasks; a teammate marks one done; the captain
+  approves it with 1 to 5 stars. Stars build a contribution history that is shown on profiles, team
+  rosters and match suggestions, so future teammates can judge reliability.
+- **Meeting requests.** Any teammate can ask for a Google Meet session (project update, discussion or
+  task review). The captain accepts or declines, the team is notified, and everyone gets a reminder
+  15 minutes before.
+
 **Live demo:** <https://squadsync-p4n4.onrender.com> (free hosting: the first visit after a quiet spell
 takes up to a minute to wake, and data resets to the demo accounts on restart) ·
 **Android app:** download `app-debug.apk` from the repository's
@@ -273,6 +282,11 @@ Extra moments worth showing if there is time:
 - **Push.** With Firebase configured, close the app on Meera's phone and approve an invitation to her.
   A notification labelled *Remote push* arrives; tapping it opens that invitation.
 - **Typed code fallback.** *Join with code* → `FINPULSE-2026` does the same as scanning.
+- **Stars.** As Aarav, open **FinPulse → Tasks and stars**, assign a task to a teammate. They tap
+  **Mark as done**; you approve it with stars. Tap their name on the roster to see the history.
+  The demo students already have a history from a finished project, LabLink.
+- **Meetings.** As a teammate, open **FinPulse → Meetings → Request a meeting**. As Aarav, paste a
+  Meet link and tap **Accept and schedule**. Set it 10 minutes ahead to see the reminder arrive.
 
 ## 8. Run the checks
 
@@ -295,7 +309,7 @@ It runs, and prints a pass/fail summary for:
 | Backend tests | `python -m pytest backend\tests -q` | nothing running |
 | *(separate)* Live AI check | `python backend\scripts\verify_live_assistant.py` | backend, an AI key. Not part of `check-all`: it spends free quota. |
 | Live API checks | `python backend\scripts\verify_phase1.py` | backend |
-| Browser checks (4 scripts) | `python backend\scripts\browser_checks\*.py` | backend, Edge or Chrome |
+| Browser checks (5 scripts) | `python backend\scripts\browser_checks\*.py` | backend, Edge or Chrome |
 
 The live and browser checks reset the demo data. Results and what they cover are in
 [docs/VERIFICATION.md](docs/VERIFICATION.md).
@@ -313,6 +327,18 @@ Time. The rule is shown in the app under *How matching works*.
 Sending is not a tool. Only an authenticated captain's *Approve & send* sends, and repeating it
 sends nothing more.
 
+**Stars cannot be gamed from the client.** Only a captain can award them, only for a task the
+teammate has marked done, never for their own task, and only once per task. Reputation is not a
+stored number: it is counted from approved tasks each time, so it always matches the history shown.
+It is displayed next to match suggestions as evidence and does not change who is suggested.
+
+**Meetings and Google Meet.** The app stores and shares a Meet link; a person creates it. The form
+links to Google Meet's "new meeting" page, and the link is pasted back in. Creating links
+automatically would need each user to grant the app access to their Google Calendar, which this
+prototype does not ask for. Reminders are sent by the server 15 minutes before the start. With push
+configured they reach a closed app; without it they appear in the inbox and as a notification while
+the app is open. On free hosting that sleeps, a reminder is sent as soon as anyone next opens the app.
+
 **Shared state.** Android and web use the same API and database. A WebSocket tells open clients
 that something changed and they re-fetch; polling covers a dropped socket.
 
@@ -321,7 +347,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for diagrams and the security n
 ### Repository layout
 
 ```
-backend/app/        FastAPI app: routes, matching, assistant, invitations, push, live sync, seed data
+backend/app/        FastAPI app: routes, matching, assistant, invitations, tasks, meetings, push, live sync, seed data
 backend/tests/      pytest suites
 backend/scripts/    live API checks and browser checks
 web/                index.html, styles.css, app.js, fonts/ (self-hosted Outfit and Work Sans)

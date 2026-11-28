@@ -51,7 +51,7 @@ class MainActivity : AppCompatActivity() {
     private var pageReady = false
     private var loadFailed = false
     private var stoppedAt = 0L
-    private var pendingInvitation: Int? = null    // from a tapped notification, opened once the page is ready
+    private var pendingRoute: String? = null      // from a tapped notification, opened once the page is ready
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private val voiceLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -229,17 +229,21 @@ class MainActivity : AppCompatActivity() {
 
     private fun rememberDeepLink(intent: Intent?) {
         val id = intent?.getIntExtra(Notifier.EXTRA_INVITATION_ID, 0) ?: 0
-        if (id > 0) {
-            pendingInvitation = id
+        val route = Notifier.safeRoute(intent?.getStringExtra(Notifier.EXTRA_ROUTE))
+            ?: if (id > 0) "#/invitation/$id" else null
+        if (route != null) {
+            pendingRoute = route
+            intent?.removeExtra(Notifier.EXTRA_ROUTE)
             intent?.removeExtra(Notifier.EXTRA_INVITATION_ID)
         }
     }
 
     private fun openPendingInvitation() {
-        val id = pendingInvitation ?: return
+        val route = pendingRoute ?: return
         if (!unlocked || !pageReady || !pageTrusted) return      // tried again after unlock / page load
-        pendingInvitation = null
-        js("window.openInvitation && window.openInvitation($id)")
+        pendingRoute = null
+        // The route was checked against a strict pattern, so it is safe to place in the script.
+        js("location.hash = ${JSONObject.quote(route)}")
     }
 
     // ---------- the locked-down WebView ------------------------------------------------------

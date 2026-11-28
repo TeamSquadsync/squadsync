@@ -102,7 +102,10 @@ CREATE TABLE IF NOT EXISTS notifications (
     project_id    INTEGER REFERENCES projects(id) ON DELETE CASCADE,
     channel       TEXT NOT NULL DEFAULT 'inbox',
     is_read       INTEGER NOT NULL DEFAULT 0,
-    created_at    TEXT NOT NULL
+    created_at    TEXT NOT NULL,
+    meeting_id    INTEGER REFERENCES meetings(id) ON DELETE CASCADE,
+    route         TEXT,                             -- screen to open when the notification is tapped
+    push_tried    INTEGER NOT NULL DEFAULT 0        -- 1 once a remote push has been attempted (at most once)
 );
 -- Belt and braces against duplicate sends: one notification of a kind per invitation per user.
 CREATE UNIQUE INDEX IF NOT EXISTS one_notification_per_event
@@ -116,6 +119,43 @@ CREATE TABLE IF NOT EXISTS devices (
     platform   TEXT NOT NULL DEFAULT 'android',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
+);
+
+-- Work a captain assigns to a team member. Approved tasks with stars ARE the reputation:
+-- totals and history are always counted from these rows, never stored separately.
+CREATE TABLE IF NOT EXISTS tasks (
+    id           INTEGER PRIMARY KEY,
+    project_id   INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    title        TEXT NOT NULL,
+    description  TEXT NOT NULL DEFAULT '',
+    assignee_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_by   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status       TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','submitted','approved')),
+    stars        INTEGER CHECK (stars BETWEEN 1 AND 5),      -- set only on approval, never by the assignee
+    review_note  TEXT NOT NULL DEFAULT '',
+    approved_by  INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at   TEXT NOT NULL,
+    submitted_at TEXT,
+    approved_at  TEXT,
+    updated_at   TEXT NOT NULL
+);
+
+-- Meeting requests. starts_at is a UTC timestamp; the UI shows it in IST.
+CREATE TABLE IF NOT EXISTS meetings (
+    id           INTEGER PRIMARY KEY,
+    project_id   INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    requested_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    topic        TEXT NOT NULL,
+    purpose      TEXT NOT NULL CHECK (purpose IN ('update','discussion','task_review')),
+    task_id      INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+    starts_at    TEXT NOT NULL,
+    duration_min INTEGER NOT NULL CHECK (duration_min BETWEEN 10 AND 240),
+    meet_link    TEXT NOT NULL DEFAULT '',
+    status       TEXT NOT NULL CHECK (status IN ('requested','scheduled','declined','cancelled')),
+    decided_by   INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    reminded_at  TEXT,                                       -- set when the 15-minute reminder went out
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
 );
 
 -- Each assistant turn, so "what changed since last time" comes from stored records.
@@ -153,8 +193,22 @@ def init_db() -> None:
     try:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(SCHEMA)
+        _migrate(conn)
     finally:
         conn.close()
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Bring a database made by an older version up to date. Safe to run on every start."""
+    have = {row["name"] for row in conn.execute("PRAGMA table_info(notifications)")}
+    for name, definition in (("meeting_id", "INTEGER REFERENCES meetings(id) ON DELETE CASCADE"),
+                             ("route", "TEXT"),
+                             ("push_tried", "INTEGER NOT NULL DEFAULT 0")):
+        if name not in have:
+            conn.execute(f"ALTER TABLE notifications ADD COLUMN {name} {definition}")
+    # One notification of each kind per meeting per person: a reminder can never arrive twice.
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_notification_per_meeting_event "
+                 "ON notifications(user_id, kind, meeting_id) WHERE meeting_id IS NOT NULL")
 
 
 @contextmanager

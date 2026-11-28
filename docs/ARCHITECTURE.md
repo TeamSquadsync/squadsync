@@ -19,7 +19,7 @@ flowchart LR
             direction TB
             NATIVE["Native shell<br/>sign-in, biometric unlock, toolbar,<br/>profile and settings, offline screen"]
             HW["Native capabilities<br/>BiometricPrompt, speech recognition,<br/>QR camera, notifications, Keystore"]
-            BRIDGE["NativeBridge<br/>12 allowed methods, own origin only"]
+            BRIDGE["NativeBridge<br/>13 allowed methods, own origin only"]
             WEBVIEW["WebView<br/>loads the web UI from the backend"]
             NATIVE --- HW
             NATIVE --- BRIDGE
@@ -80,6 +80,12 @@ erDiagram
     USERS ||--o{ INVITATIONS : "sends or receives"
     INVITATIONS ||--o{ NOTIFICATIONS : triggers
     PROJECTS ||--o{ ASSISTANT_RUNS : "is about"
+    PROJECTS ||--o{ TASKS : "has work"
+    USERS ||--o{ TASKS : "is assigned"
+    PROJECTS ||--o{ MEETINGS : schedules
+    USERS ||--o{ MEETINGS : requests
+    TASKS |o--o{ MEETINGS : "is reviewed in"
+    MEETINGS ||--o{ NOTIFICATIONS : "announces and reminds"
 
     USERS {
         int id PK
@@ -145,6 +151,27 @@ erDiagram
         int user_id FK
         string token UK "FCM registration token"
     }
+    TASKS {
+        int id PK
+        int project_id FK
+        int assignee_id FK
+        string title
+        string status "open, submitted, approved"
+        int stars "1 to 5, set by the captain on approval"
+        int approved_by FK
+    }
+    MEETINGS {
+        int id PK
+        int project_id FK
+        int requested_by FK
+        int task_id FK "optional"
+        string topic
+        string purpose "update, discussion, task_review"
+        string starts_at "UTC timestamp"
+        string meet_link
+        string status "requested, scheduled, declined, cancelled"
+        string reminded_at "set once the reminder is sent"
+    }
     ASSISTANT_RUNS {
         int id PK
         string conversation_id
@@ -162,6 +189,10 @@ Three constraints carry the important guarantees:
 | Unique `(project_id, filled_by)` on filled role slots | A student holds at most one role per team. |
 | Unique `(role_id, to_user)` on live invitations | No duplicate draft or sent invitation for the same person and role. |
 | Unique `(user_id, kind, invitation_id)` on notifications | The same event can never land in an inbox twice. |
+| Unique `(user_id, kind, meeting_id)` on notifications | Each meeting notice, including the reminder, arrives once per person. |
+
+Reputation has no table of its own. Stars live on approved rows in `TASKS`; totals, averages and the
+contribution history are counted from those rows whenever they are shown.
 
 The roster is not a separate table: it is the role slots that have `filled_by` set. Open roles,
 team size and dashboard counts are all derived from those rows.
@@ -234,6 +265,11 @@ sequenceDiagram
   three simultaneous requests produce one sent invitation and one notification.
 - **Filling a role is a conditional update inside `BEGIN IMMEDIATE`.** Two students racing for the
   last role get exactly one success and one `409`.
+- **Stars are awarded once, by the captain, for finished work.** Approval is a conditional update from
+  `submitted` to `approved`; a repeat changes nothing, and a captain's own task earns no stars.
+  Reputation is shown as evidence beside a match and never changes eligibility or ranking.
+- **A meeting reminder is claimed before it is sent.** `reminded_at` is set with a conditional update,
+  so the background loop and an inbox load can both check without sending twice.
 - **Live sync carries no data.** The WebSocket only says "something changed"; clients re-fetch
   through the authorised API. A lost message cannot make a screen wrong, and polling covers a dropped socket.
 - **Times** are stored as day of week plus minutes since midnight, India Standard Time, and
@@ -249,7 +285,7 @@ sequenceDiagram
 | Authorisation | Every write checks the caller: captain for drafts, approval and dashboard; recipient for accept and decline. Recipients cannot see drafts at all. |
 | Session on the phone | Encrypted with an AES key held in the Android Keystore. Not included in backups. |
 | WebView | Navigation and every sub-request are limited to the backend's origin. No file or content access. Other links open in the phone's browser. |
-| Native bridge | Twelve named methods. Each one checks that the page is the backend's own and that the app is unlocked. |
+| Native bridge | Thirteen named methods. Each one checks that the page is the backend's own and that the app is unlocked. |
 | Secrets | Model keys and the Firebase service account are read on the server from `.env`. They are never sent to JavaScript and never committed. |
 | Transport | Release builds are HTTPS only. Plain HTTP is allowed in debug builds for local development. |
 | Offline cache | Encrypted with the Keystore key, deleted on sign-out. |

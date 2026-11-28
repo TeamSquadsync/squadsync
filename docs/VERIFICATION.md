@@ -9,7 +9,7 @@ Google APIs image). **No physical phone was used.**
 
 | Status | Meaning | Count |
 |---|---|---|
-| ✅ Automated | A script in this repo checks it. Re-run with `.\scripts\check-all.ps1`. | 98 checks in 6 suites, all passing |
+| ✅ Automated | A script in this repo checks it. Re-run with `.\scripts\check-all.ps1`. | 124 checks in 7 suites, all passing |
 | 🟢 Emulator | Exercised by hand-driven commands on the Android emulator. Not a saved suite. | 21 areas, all passed |
 | 🟡 Compiles only | Builds, but was never run. | 2 items |
 | 📱 Needs a phone | Cannot be shown on an emulator. | 6 items |
@@ -21,12 +21,13 @@ Google APIs image). **No physical phone was used.**
 
 | Suite | Command | Result |
 |---|---|---|
-| Backend tests | `python -m pytest backend\tests -q` | 35 passed |
+| Backend tests | `python -m pytest backend\tests -q` | 42 passed |
 | Live API checks: real server, real SQLite file | `python backend\scripts\verify_phase1.py` | 12 of 12 |
 | Browser: main flow | `python backend\scripts\browser_checks\web_flow.py` | 22 of 22 |
 | Browser: native bridge contract | `python backend\scripts\browser_checks\native_bridge.py` | 9 of 9 |
 | Browser: QR, live sync, offline | `python backend\scripts\browser_checks\live_sync_qr_offline.py` | 14 of 14 |
 | Browser: role filled after preview | `python backend\scripts\browser_checks\stale_join_preview.py` | 6 of 6 |
+| Browser: tasks, stars, meetings | `python backend\scripts\browser_checks\tasks_meetings.py` | 19 of 19 |
 
 The browser checks drive the real web UI in headless Microsoft Edge at phone width.
 
@@ -60,6 +61,10 @@ The browser checks drive the real web UI in headless Microsoft Edge at phone wid
 | Push bookkeeping | Device registration; push attempted once per approval; item marked "push" only when the service accepts it; dead tokens removed (FCM replaced by a stand-in) |
 | Live assistant via Groq | Request format, tool loop, drafting from the proposal on screen, rate-limit retry, failure shown with demo mode offered (Groq replaced by a stand-in; the real service is covered below) |
 | Demo reset | Fictional rows restored; a real account and its project survive |
+| Tasks and stars | Only the captain assigns and approves; nothing can be approved before it is marked done; the assignee cannot award herself stars; stars must be 1 to 5; a second approval changes nothing; send-back reopens with no stars; a captain's own task earns none; approved tasks cannot be deleted; totals and history match on profile, roster and match suggestions |
+| Meeting requests | Members only; past times and non-Meet links refused; a member's request waits for the captain and only the captain is told; accepting schedules it and notifies the team once; the captain's own request is scheduled at once; link can be added later; decline and cancel are reported |
+| Reminders | Sent to every member once, only for scheduled meetings starting within 15 minutes; a second check sends nothing |
+| Push for tasks and meetings | Each notification is pushed at most once and carries the screen to open (FCM replaced by a stand-in) |
 | Offline in the web UI | Banner shown; server actions refused with a message; screen reloads when back online |
 
 ## 🟢 Checked on the Android emulator (hand-driven)
@@ -74,7 +79,10 @@ These runs are not a saved test suite; repeating them means repeating the steps.
 | Biometric unlock | Locks on cold start; stays locked on cancel; a (simulated) fingerprint unlocks; declining it at sign-in skips the lock |
 | Biometric approval gate | *Approve & send* opens the system prompt; cancel leaves a draft on the server; fingerprint sends |
 | WebView lockdown | A request to another site is blocked; navigating away from the backend is refused |
-| Bridge surface | Exactly the twelve documented methods are exposed |
+| Bridge surface | Exactly the thirteen documented methods are exposed |
+| Task notification, app open | One notification, labelled as an inbox update merged with its push; tapping opened the Tasks screen |
+| **Meeting push and reminder (real Firebase)**, app closed | *Meeting scheduled* arrived as a remote push, and *Reminder: starts in 10 minutes* followed within a minute |
+| Tapping a notification from a closed app | A single notification opened its own screen (Tasks or Meetings); a stacked bundle of several opened the Inbox |
 | Theme | Native toolbar and web content switch together; app stays unlocked on the same page |
 | Native profile | Shows the account's data; saves to the server; rows keep their values after a theme switch |
 | Voice | The button opens Android's speech recogniser (English, India); nothing is submitted automatically |
@@ -101,6 +109,8 @@ room, and the network is the emulator's link to the laptop.
 | Switching theme on the native profile screen set every availability row's day to Saturday | Emulator | Row spinners no longer restore view state; the slot list is the single source of truth |
 | Opening the app from a notification could show an error card instead of the invitation | Emulator, real push | Screen loads now run one at a time; only real network failures show the connection message |
 | Opening a screen while offline showed a raw "Failed to fetch" | Emulator | Plain message; loads when back online |
+| The same task produced two notifications (a push and an inbox update) when the app was open | Emulator, real push | Both now share one ID, so one replaces the other |
+| Tapping a stacked bundle of notifications opened the app on the wrong screen | Emulator, real push | The bundle now opens the Inbox |
 
 ## 🌐 Checked against real services
 
@@ -143,6 +153,10 @@ as inbox updates there.
 |---|---|
 | Release build | `.\gradlew assembleRelease` succeeds and produces an **unsigned** APK. It was never installed or run. Its packaged network config was inspected and allows HTTPS only; a non-HTTPS release URL fails the build. |
 | Gemini client (`backend/app/gemini.py`) | Written; shares the tool loop design with the Groq client, which is verified. The Gemini client itself has never been executed, against Google or a stand-in. |
+
+Limits of the new features, stated plainly: the Meet link is pasted in by a person (the app does not
+create Google Meet rooms), and nobody has joined a real Meet call from the app. On the deployed server
+push is not configured, so reminders there appear in the inbox and while the app is open.
 
 ## 📱 Needs a physical phone
 
