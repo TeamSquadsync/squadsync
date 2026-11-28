@@ -55,9 +55,27 @@ class SessionStore(context: Context) {
         }
     }
 
-    /** Sign out on this phone: forget the session and wipe anything the web UI stored. */
+    /** Encrypts any private text with the same Keystore key (used by the offline cache). */
+    fun seal(plain: String): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) }
+        val sealed = cipher.doFinal(plain.toByteArray())
+        return Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(sealed, Base64.NO_WRAP)
+    }
+
+    fun unseal(sealed: String): String? = try {
+        val (iv, data) = sealed.split(":", limit = 2)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)))
+        String(cipher.doFinal(Base64.decode(data, Base64.NO_WRAP)))
+    } catch (e: Exception) {
+        null
+    }
+
+    /** Sign out on this phone: forget the session and wipe anything private that was cached. */
     fun signOutLocally() {
         prefs.edit().clear().apply()
+        OfflineCache.clear(appContext)
+        Notifier.cancelAll(appContext)
         AppSettings.setBiometricEnabled(appContext, false)
         WebStorage.getInstance().deleteAllData()
         CookieManager.getInstance().removeAllCookies(null)

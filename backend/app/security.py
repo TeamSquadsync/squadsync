@@ -48,10 +48,14 @@ def bearer_token(authorization: str | None = Header(default=None)) -> str:
     return authorization[7:].strip()
 
 
-def current_user(token: str = Depends(bearer_token), conn: sqlite3.Connection = Depends(get_db)) -> sqlite3.Row:
-    row = conn.execute(
+def user_for_token(conn: sqlite3.Connection, token: str) -> sqlite3.Row | None:
+    return conn.execute(
         "SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
         (_token_hash(token),)).fetchone()
+
+
+def current_user(token: str = Depends(bearer_token), conn: sqlite3.Connection = Depends(get_db)) -> sqlite3.Row:
+    row = user_for_token(conn, token)
     if row is None:
         raise HTTPException(401, "Session expired. Sign in again.")
     return row

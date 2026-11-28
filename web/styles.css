@@ -67,6 +67,12 @@ a { color: var(--brand); }
 .in-app #topbar { padding: 0; border-bottom: 0; }
 @media (min-width: 720px) { .in-app #topbar { padding: 6px 16px; border-bottom: 1px solid var(--line); } }
 
+#offline-banner { margin: 0; border-radius: 0; text-align: center; }
+.offline button.primary, .offline .btn.primary, .offline button.danger { opacity: .5; }
+/* QR codes stay black on white in both themes so cameras can read them. */
+.qr { background: #fff; display: inline-block; padding: 6px; border-radius: 10px; line-height: 0; min-width: 120px; min-height: 120px; }
+.qr svg { width: min(240px, 60vw); height: auto; }
+
 .card {
   background: var(--card); border: 1px solid var(--line); border-radius: 14px;
   padding: 16px; margin: 0 0 12px; box-shadow: var(--shadow);

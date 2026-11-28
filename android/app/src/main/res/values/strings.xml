@@ -43,6 +43,14 @@
     <string name="dark_theme">Dark theme</string>
     <string name="biometric_unlock">Unlock with fingerprint or face</string>
     <string name="enroll_biometrics">Set up fingerprint or face</string>
+    <string name="menu_scan">Scan team QR</string>
+    <string name="offline_title">You are offline</string>
+    <string name="notifications">Notifications</string>
+    <string name="allow_notifications">Allow notifications</string>
+    <string name="test_notification">Send a local test notification</string>
+    <string name="channel_invitations">Invitations</string>
+    <string name="channel_invitations_about">New team invitations and replies</string>
+    <string name="scan_prompt">Point the camera at the team QR</string>
     <string name="day">Day</string>
     <string name="from_time">From</string>
     <string name="to_time">To</string>

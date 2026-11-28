@@ -1,6 +1,7 @@
 package app.squadsync.android
 
 import android.webkit.JavascriptInterface
+import org.json.JSONObject
 
 /**
  * The ONLY native actions the web UI can call, exposed to JavaScript as `window.SquadSyncNative`.
@@ -44,4 +45,26 @@ class NativeBridge(private val host: MainActivity) {
 
     @JavascriptInterface
     fun requireLogin() = ifTrusted { host.signOut(askServer = false) }
+
+    /** Camera QR scan. Answers with window.onQrResult(text) or window.onQrError(message). */
+    @JavascriptInterface
+    fun scanQr() = ifTrusted { host.scanQr() }
+
+    /** Offline cache: keep a copy of what the web UI just loaded. kind is one of OfflineCache.KINDS. */
+    @JavascriptInterface
+    fun saveOffline(kind: String, json: String) {
+        if (host.bridgeAllowed()) OfflineCache.save(host.applicationContext, kind, json)
+    }
+
+    /** A new inbox item arrived while the app is open: show it as a notification labelled "inbox update". */
+    @JavascriptInterface
+    fun notifyInbox(title: String, body: String, invitationId: String) {
+        if (host.bridgeAllowed()) {
+            Notifier.show(host.applicationContext, Notifier.Source.INBOX, title, body, invitationId.toIntOrNull())
+        }
+    }
+
+    /** {"summary": "..."}: one sentence about push on this phone, for the inbox screen. */
+    @JavascriptInterface
+    fun pushStatus(): String = JSONObject().put("summary", Push.summary(host.applicationContext)).toString()
 }

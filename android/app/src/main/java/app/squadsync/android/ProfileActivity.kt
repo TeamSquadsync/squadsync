@@ -1,5 +1,6 @@
 package app.squadsync.android
 
+import android.Manifest
 import android.app.TimePickerDialog
 import android.content.Intent
 import android.os.Build
@@ -10,6 +11,7 @@ import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import app.squadsync.android.databinding.ActivityProfileBinding
@@ -30,6 +32,8 @@ class ProfileActivity : AppCompatActivity() {
     private val slots = mutableListOf<Slot>()
     private var email = ""
     private var loaded = false
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { showPushState() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -56,6 +60,12 @@ class ProfileActivity : AppCompatActivity() {
         ui.darkSwitch.isChecked = AppSettings.isDark(this)
         ui.darkSwitch.setOnCheckedChangeListener { _, dark -> AppSettings.setTheme(this, if (dark) "dark" else "light") }
         ui.enrollButton.setOnClickListener { openBiometricEnrollment() }
+        ui.allowNotifications.setOnClickListener { askForNotifications() }
+        ui.testNotification.setOnClickListener {
+            val shown = Notifier.showTest(this)
+            Toast.makeText(this, if (shown) "Local test notification shown" else "Notifications are turned off for SquadSync",
+                Toast.LENGTH_SHORT).show()
+        }
 
         if (savedInstanceState?.getBoolean("loaded") == true) {
             // Recreated (for example after a theme change): keep what the user was editing.
@@ -72,6 +82,7 @@ class ProfileActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         showBiometricState()     // may have changed if the user just enrolled a fingerprint
+        showPushState()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -193,6 +204,23 @@ class ProfileActivity : AppCompatActivity() {
         }
     }
 
+    private fun showPushState() {
+        ui.pushStatus.text = Push.summary(this)
+        ui.allowNotifications.visibility = if (Notifier.allowed(this)) View.GONE else View.VISIBLE
+    }
+
+    private fun askForNotifications() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS).not() &&
+            !getSharedPreferences("settings", MODE_PRIVATE).getBoolean("asked_notifications_here", false)) {
+            getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("asked_notifications_here", true).apply()
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            // Already refused once (or an older Android): the switch lives in the system settings.
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        }
+    }
+
     private fun openBiometricEnrollment() {
         val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Intent(Settings.ACTION_BIOMETRIC_ENROLL)
@@ -206,6 +234,7 @@ class ProfileActivity : AppCompatActivity() {
     private fun signOut() {
         val token = session.token()
         val baseUrl = AppSettings.backendUrl(this)
+        if (token != null) Push.unregisterDevice(this, baseUrl, token)
         session.signOutLocally()
         if (token != null) lifecycleScope.launch { runCatching { Api.call(baseUrl, "POST", "/api/auth/logout", token) } }
         setResult(RESULT_SIGNED_OUT)

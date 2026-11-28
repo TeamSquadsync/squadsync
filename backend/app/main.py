@@ -5,16 +5,19 @@ import secrets
 import sqlite3
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+import segno
+from fastapi import (BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, WebSocket,
+                     WebSocketDisconnect)
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import assistant, invitations, repo, seed
+from . import assistant, invitations, push, repo, seed
 from .config import WEB_DIR, settings
 from .db import connect, get_db, init_db, now, tx
+from .events import live
 from .matching import DAYS, RULE_TEXT, Role, evaluate, find_matches
 from .security import (bearer_token, create_session, current_user, delete_session, hash_password,
-                       verify_password)
+                       user_for_token, verify_password)
 
 
 @asynccontextmanager
@@ -38,6 +41,46 @@ async def no_stale_ui(request: Request, call_next):
     if not request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-cache"   # browsers and the WebView always get fresh UI files
     return response
+
+
+# Requests that change nothing other clients can see.
+_QUIET = ("/api/auth/", "/api/notifications/read", "/api/devices", "/api/assistant/message")
+
+
+@app.middleware("http")
+async def tell_open_clients(request: Request, call_next):
+    """Live sync: after any successful change, nudge every open client to re-fetch what it shows.
+    Doing it here, for every write, means no endpoint can forget to announce a change."""
+    response = await call_next(request)
+    path = request.url.path
+    if (request.method in ("POST", "PUT", "DELETE") and response.status_code < 400
+            and path.startswith("/api/") and not path.startswith(_QUIET)):
+        await live.broadcast(path)
+    return response
+
+
+@app.websocket("/ws")
+async def live_socket(socket: WebSocket):
+    """First message must be {"type": "auth", "token": "..."} (keeps the token out of URLs and logs)."""
+    await socket.accept()
+    try:
+        hello = await socket.receive_json()
+        conn = connect()
+        try:
+            user = user_for_token(conn, str(hello.get("token", ""))) if hello.get("type") == "auth" else None
+        finally:
+            conn.close()
+        if user is None:
+            await socket.close(code=4401)
+            return
+        live.add(socket, user["id"])
+        await socket.send_json({"type": "ready"})
+        while True:
+            await socket.receive_text()           # clients only send keep-alive pings
+    except (WebSocketDisconnect, ValueError, RuntimeError):
+        pass
+    finally:
+        live.remove(socket)
 
 
 # ---------- request bodies ---------------------------------------------------
@@ -103,6 +146,11 @@ class MessageBody(BaseModel):
 
 class ConfirmBody(BaseModel):
     confirm: bool = False
+
+
+class DeviceBody(BaseModel):
+    token: str = Field(min_length=20, max_length=4096)
+    platform: str = Field(default="android", max_length=20)
 
 
 class JoinBody(BaseModel):
@@ -305,6 +353,18 @@ def update_project(project_id: int, body: ProjectBody, user=Depends(current_user
     return _project_or_404(conn, project_id, user)
 
 
+@app.get("/api/projects/{project_id}/qr")
+def project_qr(project_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Team QR for members to show. The payload is the same on web and phone: squadsync://join/<code>."""
+    project = _project_or_404(conn, project_id, user)
+    if not project["join_code"]:
+        raise HTTPException(403, "Only team members can show the team QR")
+    payload = f"squadsync://join/{project['join_code']}"
+    svg = segno.make(payload, error="m").svg_inline(scale=6, border=3, dark="#000", light="#fff")
+    return {"code": project["join_code"], "payload": payload, "svg": svg,
+            "open_roles": len(project["open_roles"])}
+
+
 @app.get("/api/projects/{project_id}/dashboard")
 def dashboard(project_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
     project = _captain_project(conn, project_id, user)
@@ -455,13 +515,18 @@ def cancel_invitation(inv_id: int, user=Depends(current_user), conn: sqlite3.Con
 
 
 @app.post("/api/invitations/{inv_id}/approve")
-def approve_invitation(inv_id: int, body: ConfirmBody, user=Depends(current_user),
+def approve_invitation(inv_id: int, body: ConfirmBody, background: BackgroundTasks, user=Depends(current_user),
                        idempotency_key: str | None = Header(default=None),
                        conn: sqlite3.Connection = Depends(get_db)):
     """The approval gate. Authenticated captain + explicit confirm. Not reachable by the assistant."""
     if not body.confirm:
         raise HTTPException(400, "Sending needs an explicit confirmation")
-    return invitations.approve(conn, user, inv_id, idempotency_key)
+    result = invitations.approve(conn, user, inv_id, idempotency_key)
+    if result["newly_sent"]:
+        # The inbox row already exists. Remote push is an extra, sent after the response;
+        # a repeat approval never reaches this line, so a push cannot be sent twice either.
+        background.add_task(push.deliver_invitation, inv_id)
+    return result
 
 
 @app.post("/api/invitations/{inv_id}/accept")
@@ -488,6 +553,26 @@ def list_notifications(user=Depends(current_user), conn: sqlite3.Connection = De
 def mark_read(user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
     conn.execute("UPDATE notifications SET is_read = 1 WHERE user_id = ?", (user["id"],))
     return {"ok": True}
+
+
+# ---------- push devices -----------------------------------------------------------
+
+@app.post("/api/devices")
+def register_device(body: DeviceBody, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    push.register_device(conn, user["id"], body.token, body.platform)
+    return {"ok": True, "push_configured": push.configured()}
+
+
+@app.post("/api/devices/unregister")
+def unregister_device(body: DeviceBody, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    conn.execute("DELETE FROM devices WHERE token = ? AND user_id = ?", (body.token, user["id"]))
+    return {"ok": True}
+
+
+@app.get("/api/push/status")
+def push_status(user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    devices = conn.execute("SELECT COUNT(*) AS n FROM devices WHERE user_id = ?", (user["id"],)).fetchone()["n"]
+    return {"server_configured": push.configured(), "my_devices": devices}
 
 
 # Web UI last, so /api/* routes win.

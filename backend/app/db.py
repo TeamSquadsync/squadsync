@@ -108,6 +108,16 @@ CREATE TABLE IF NOT EXISTS notifications (
 CREATE UNIQUE INDEX IF NOT EXISTS one_notification_per_event
     ON notifications(user_id, kind, invitation_id) WHERE invitation_id IS NOT NULL;
 
+-- Phones registered for push (FCM registration tokens). One row per app install.
+CREATE TABLE IF NOT EXISTS devices (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token      TEXT NOT NULL UNIQUE,
+    platform   TEXT NOT NULL DEFAULT 'android',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 -- Each assistant turn, so "what changed since last time" comes from stored records.
 CREATE TABLE IF NOT EXISTS assistant_runs (
     id              INTEGER PRIMARY KEY,

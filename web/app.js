@@ -22,13 +22,29 @@ const store = {
 
 // Present only inside the Android shell. The web UI works without it.
 // Bridge methods (see android/.../NativeBridge.kt): getToken, getTheme, setTheme, openProfile,
-// startVoice, confirmBiometric, onLogout, requireLogin.
+// startVoice, confirmBiometric, onLogout, requireLogin, scanQr, saveOffline, notifyInbox, pushStatus.
 const native = window.SquadSyncNative || null;
 // In the app the session lives in the phone's encrypted storage and is handed over after unlock;
 // in a browser it lives in localStorage.
 const state = { token: native ? (native.getToken() || null) : store.get('ss_token'),
                 user: null, meta: null, assist: {}, timers: [] };
 if (native) document.documentElement.classList.add('in-app');
+
+// Offline cache (Android only): hand the shell a copy of what was just loaded, so it can show it
+// after an offline restart. kinds: profile, project, dashboard, pass.
+const cacheOffline = (kind, data) => { if (native && native.saveOffline) native.saveOffline(kind, JSON.stringify(data)); };
+
+// Things that still make sense with no connection. Everything else needs the server to confirm.
+const WORKS_OFFLINE = new Set(['theme', 'jump', 'invBox', 'useExample', 'addRole', 'removeRow', 'addSlot',
+                               'toggleRegister', 'fillDemo', 'reload', 'openProfile', 'logout']);
+function showConnection() {
+  const offline = !navigator.onLine;
+  document.documentElement.classList.toggle('offline', offline);
+  const banner = $('#offline-banner');
+  if (banner) banner.hidden = !offline;
+}
+window.addEventListener('offline', showConnection);
+window.addEventListener('online', () => { showConnection(); if (state.token) { connectLive(); router({ keepScroll: true }); } });
 
 function toast(text) {
   const el = $('#toast');
@@ -75,7 +91,8 @@ async function api(path, { method = 'GET', body, headers = {} } = {}) {
 }
 
 function signOutLocal() {
-  state.token = null; state.user = null; state.assist = {};
+  state.token = null; state.user = null; state.assist = {}; state.lastNoteId = null;
+  if (liveSync.socket) liveSync.socket.close();
   store.set('ss_token', null);
   try { sessionStorage.clear(); } catch { /* ignore */ }
 }
@@ -87,28 +104,42 @@ function applyTheme(theme) {
 // In the app the native theme setting is the single source of truth.
 applyTheme(native ? native.getTheme() : store.get('ss_theme'));
 
+// [pattern, render function, nav tab, live]. live = safe to redraw when another client changes something
+// (screens that only show data; forms the user is typing in are never redrawn underneath them).
 const routes = [
-  [/^#\/login$/, renderLogin, null],
-  [/^#\/feed$/, renderFeed, 'feed'],
-  [/^#\/new$/, () => renderProjectForm(null), 'feed'],
-  [/^#\/project\/(\d+)$/, renderProject, 'feed'],
-  [/^#\/project\/(\d+)\/edit$/, renderProjectForm, 'feed'],
-  [/^#\/project\/(\d+)\/dashboard$/, renderDashboard, 'feed'],
-  [/^#\/project\/(\d+)\/assistant$/, renderAssistant, 'feed'],
-  [/^#\/invitations$/, renderInvitations, 'invitations'],
-  [/^#\/invitation\/(\d+)$/, renderInvitation, 'invitations'],
-  [/^#\/inbox$/, renderInbox, 'inbox'],
-  [/^#\/profile$/, renderProfile, 'profile'],
-  [/^#\/join(?:\/(.+))?$/, renderJoin, 'feed'],
+  [/^#\/login$/, renderLogin, null, false],
+  [/^#\/feed$/, renderFeed, 'feed', true],
+  [/^#\/new$/, () => renderProjectForm(null), 'feed', false],
+  [/^#\/project\/(\d+)$/, renderProject, 'feed', true],
+  [/^#\/project\/(\d+)\/edit$/, renderProjectForm, 'feed', false],
+  [/^#\/project\/(\d+)\/dashboard$/, renderDashboard, 'feed', true],
+  [/^#\/project\/(\d+)\/assistant$/, renderAssistant, 'feed', false],
+  [/^#\/invitations$/, renderInvitations, 'invitations', true],
+  [/^#\/invitation\/(\d+)$/, renderInvitation, 'invitations', true],
+  [/^#\/inbox$/, renderInbox, 'inbox', true],
+  [/^#\/profile$/, renderProfile, 'profile', false],
+  [/^#\/join(?:\/(.+))?$/, renderJoin, 'feed', true],
 ];
+const isLiveRoute = () => routes.some(([re, , , liveOk]) => liveOk && re.test(location.hash || '#/feed'));
 
-async function router() {
+async function router(options) {
+  const keepScroll = Boolean(options && options.keepScroll);
+  const scrollY = window.scrollY;
   state.timers.forEach(clearInterval); state.timers = [];
+  showConnection();
   const hash = location.hash || '#/feed';
-  if (!state.meta) state.meta = await api('/meta');
-  if (state.token && !state.user) {
-    try { state.user = await api('/me'); } catch { signOutLocal(); }
+  try {
+    if (!state.meta) state.meta = await api('/meta');
+    if (state.token && !state.user) { state.user = await api('/me'); cacheOffline('profile', state.user); }
+  } catch (err) {
+    if (err.status) signOutLocal();          // the server answered: the session is not valid
+    else {                                   // no answer at all: the network or the server is down, not a sign-out
+      view.innerHTML = `<div class="card warn"><h2>Can't reach the server</h2>
+        <p class="muted">Check your connection, then try again.</p><button data-act="reload">Try again</button></div>`;
+      return;
+    }
   }
+  if (state.token) connectLive();
   if (!state.token && native) state.token = native.getToken() || null;
   if (!state.token && native) { native.requireLogin(); return; }      // sign-in is a native screen in the app
   if (!state.token && hash !== '#/login') { store.set('ss_after_login', hash); location.hash = '#/login'; return; }
@@ -122,23 +153,74 @@ async function router() {
   try {
     await fn(...m.slice(1).map((x) => (x === undefined ? x : decodeURIComponent(x))));
   } catch (err) {
-    view.innerHTML = `<div class="card bad"><h2>Something went wrong</h2><p>${esc(err.message)}</p>
-      <a class="btn" href="#/feed">Back to projects</a></div>`;
+    // err.status is set when the server answered; without it the request never got through.
+    view.innerHTML = err.status
+      ? `<div class="card bad"><h2>Something went wrong</h2><p>${esc(err.message)}</p>
+          <a class="btn" href="#/feed">Back to projects</a></div>`
+      : `<div class="card warn"><h2>This screen needs a connection</h2>
+          <p class="muted">The server can't be reached right now. It loads by itself when you are back online.</p>
+          <button data-act="reload">Try again</button></div>`;
   }
-  window.scrollTo(0, 0);
+  window.scrollTo(0, keepScroll ? scrollY : 0);
   refreshUnread();
 }
-window.addEventListener('hashchange', router);
+window.addEventListener('hashchange', () => router());
 
 async function refreshUnread() {
   if (!state.token) return;
   try {
-    const { unread } = await api('/notifications');
+    const { unread, items } = await api('/notifications');
     const el = $('#unread');
     el.hidden = !unread; el.textContent = unread;
+    // In the app, a new invitation that arrives while it is open also shows as a system notification.
+    // It is labelled as an inbox update: it is not a remote push.
+    const newest = items.length ? items[0].id : 0;
+    if (state.lastNoteId != null && native && native.notifyInbox) {
+      items.filter((n) => n.id > state.lastNoteId && !n.is_read && n.invitation_id)
+        .forEach((n) => native.notifyInbox(n.title, n.body, String(n.invitation_id)));
+    }
+    state.lastNoteId = newest;
   } catch { /* offline or signed out: keep the last value */ }
 }
-setInterval(refreshUnread, 10000);   // polling fallback; the WebSocket in Phase 3 only makes this faster
+setInterval(refreshUnread, 10000);   // polling fallback: works even when the live socket is down
+
+// ---------- live sync --------------------------------------------------------------------
+// A WebSocket that only ever says "something changed". We answer by re-fetching the current screen
+// through the normal API, so the socket can drop or lag without the screen ever being wrong.
+const liveSync = { socket: null, connected: false, retryMs: 1000, timer: null };
+function connectLive() {
+  if (!state.token || liveSync.socket) return;
+  let socket;
+  try { socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'); }
+  catch { return; }
+  liveSync.socket = socket;
+  socket.onopen = () => socket.send(JSON.stringify({ type: 'auth', token: state.token }));
+  socket.onmessage = (event) => {
+    const message = JSON.parse(event.data);
+    if (message.type === 'ready') { liveSync.connected = true; liveSync.retryMs = 1000; showLiveState(); }
+    if (message.type === 'changed') { clearTimeout(liveSync.timer); liveSync.timer = setTimeout(liveRefresh, 300); }
+  };
+  socket.onclose = () => {
+    liveSync.socket = null; liveSync.connected = false; showLiveState();
+    if (state.token) setTimeout(connectLive, liveSync.retryMs);
+    liveSync.retryMs = Math.min(liveSync.retryMs * 2, 15000);
+  };
+}
+function showLiveState() {
+  const el = $('#live-state');
+  if (!el) return;
+  el.textContent = liveSync.connected ? 'Live updates on' : 'Refreshing every 8 seconds';
+  el.className = 'pill ' + (liveSync.connected ? 'ok' : 'plain');
+}
+async function liveRefresh() {
+  refreshUnread();
+  if (!isLiveRoute() || document.hidden || $('dialog[open]')) return;
+  // Leave the screen alone while the user is in the middle of something on it.
+  const active = document.activeElement;
+  const typing = active && view.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
+  if (typing || $('#msg') || $('input[name="role_id"]:checked')) return;
+  await router({ keepScroll: true });
+}
 
 // Click handling: any element with data-act="name" runs actions.name(element, event).
 const actions = {};
@@ -146,12 +228,14 @@ document.addEventListener('click', async (event) => {
   const el = event.target.closest('[data-act]');
   if (!el || el.disabled) return;
   if (el.tagName !== 'INPUT') event.preventDefault();
+  if (!navigator.onLine && !WORKS_OFFLINE.has(el.dataset.act)) { toast('You are offline. This needs the server.'); return; }
   try { await actions[el.dataset.act](el, event); } catch (err) { toast(err.message); }
 });
 document.addEventListener('submit', async (event) => {
   const form = event.target.closest('form[data-form]');
   if (!form) return;
   event.preventDefault();
+  if (!navigator.onLine) { toast('You are offline. This needs the server.'); return; }
   const button = $('button[type="submit"], button:not([type])', form);
   if (button) button.disabled = true;
   try { await actions[form.dataset.form](form, event); } catch (err) { toast(err.message); }
@@ -252,6 +336,13 @@ actions.login = async (form) => {
 // ---------- project feed -------------------------------------------------------------
 async function renderFeed() {
   const [recs, mine] = await Promise.all([api('/recommendations'), api('/projects?mine=true')]);
+  // Offline "pass": the teams I am on, my role, the session, the roster and the join code.
+  cacheOffline('pass', mine.map((p) => ({
+    name: p.name, goal: p.goal, window: p.window.label, join_code: p.join_code, captain: p.captain_name,
+    my_role: (p.roster.find((m) => m.user_id === state.user.id) || {}).role || '',
+    roster: p.roster.map((m) => ({ name: m.name, role: m.role })),
+    open_roles: p.open_roles.map((r) => r.name) })));
+  const kept = state.feedFilters || {};
   view.innerHTML = `
     <div class="row between"><h1>Projects</h1>
       <div class="row"><a class="btn small" href="#/join">Join with code</a><a class="btn small primary" href="#/new">New project</a></div></div>
@@ -266,10 +357,10 @@ async function renderFeed() {
     </div>
     <div class="section"><h2>All projects</h2>
       <form class="card grid" data-form="filterFeed" id="filters">
-        <div><label for="f-q">Search</label><input id="f-q" name="q" placeholder="Name, goal, captain"></div>
-        <div><label for="f-skill">Skill needed</label><input id="f-skill" name="skill" placeholder="e.g. React"></div>
-        <div><label for="f-role">Open role</label><input id="f-role" name="role" placeholder="e.g. designer"></div>
-        <div><label for="f-day">Working day</label><select id="f-day" name="day">${dayOptions('', true)}</select></div>
+        <div><label for="f-q">Search</label><input id="f-q" name="q" placeholder="Name, goal, captain" value="${esc(kept.q || '')}"></div>
+        <div><label for="f-skill">Skill needed</label><input id="f-skill" name="skill" placeholder="e.g. React" value="${esc(kept.skill || '')}"></div>
+        <div><label for="f-role">Open role</label><input id="f-role" name="role" placeholder="e.g. designer" value="${esc(kept.role || '')}"></div>
+        <div><label for="f-day">Working day</label><select id="f-day" name="day">${dayOptions(kept.day ?? '', true)}</select></div>
         <div style="align-self:end"><button type="submit">Apply filters</button></div>
       </form>
       <div id="feed-list"></div>
@@ -277,6 +368,7 @@ async function renderFeed() {
   await actions.filterFeed($('#filters'));
 }
 actions.filterFeed = async (form) => {
+  state.feedFilters = Object.fromEntries(new FormData(form));     // survive a live redraw
   const params = new URLSearchParams([...new FormData(form)].filter(([, v]) => v !== ''));
   const projects = await api('/projects?' + params);
   $('#feed-list').innerHTML = projects.length ? projects.map((p) => projectCard(p)).join('')
@@ -286,6 +378,7 @@ actions.filterFeed = async (form) => {
 // ---------- project page ----------------------------------------------------------------
 async function renderProject(id) {
   const p = await api('/projects/' + id);
+  cacheOffline('project', p);
   view.innerHTML = `<a class="back" href="#/feed">← Projects</a>
     <div class="card">
       <div class="row between"><h1>${esc(p.name)}</h1><span class="pill plain">${esc(p.category || 'Project')}</span></div>
@@ -303,12 +396,19 @@ async function renderProject(id) {
       ${p.open_roles.length ? `<ul class="plain">${p.open_roles.map((r) => `<li><b>${esc(r.name)}</b>
         <div class="row" style="margin-top:4px"><span class="muted small">Requires</span> ${skillPills(r.required_skills) || '<span class="muted small">no specific skill</span>'}</div></li>`).join('')}</ul>`
         : '<p class="muted">Every role is filled.</p>'}</div>
-    ${p.join_code ? `<div class="card"><h2>Team join code</h2>
-      <p class="muted small">Share this with a teammate. They pick an open role they qualify for and confirm.</p>
-      <p style="font-size:1.3rem;font-weight:800;letter-spacing:.04em">${esc(p.join_code)}</p></div>`
+    ${p.join_code ? `<div class="card"><h2>Team QR and join code</h2>
+      <p class="muted small">A teammate scans this in the SquadSync app, or types the code. They see the team and its open roles,
+        pick a role they qualify for, and confirm. ${p.open_roles.length ? '' : '<b>Every role is filled, so nobody can join right now.</b>'}</p>
+      <div id="qr-box" class="qr" role="img" aria-label="QR code for team join code ${esc(p.join_code)}"></div>
+      <p style="font-size:1.3rem;font-weight:800;letter-spacing:.04em;margin-top:8px">${esc(p.join_code)}</p>
+      <p class="small muted" style="word-break:break-all">Link: ${esc(location.origin)}/#/join/${esc(p.join_code)}</p></div>`
       : (!p.is_member && p.open_roles.length ? `<div class="card"><h2>Want to join?</h2>
       <p class="muted small">Ask the captain for the team code, then enter it here.</p>
       <a class="btn" href="#/join">Join with code</a></div>` : '')}`;
+  if (p.join_code) {
+    // The SVG is generated by our own server from the join code (no user text in it).
+    api(`/projects/${id}/qr`).then((qr) => { const box = $('#qr-box'); if (box) box.innerHTML = qr.svg; }).catch(() => {});
+  }
 }
 
 // ---------- create / edit project -----------------------------------------------------
@@ -371,11 +471,13 @@ async function renderDashboard(id) {
   const draw = async () => {
     const d = await api(`/projects/${id}/dashboard`);
     const p = d.project;
+    cacheOffline('dashboard', d);
     const invRow = (i) => `<li class="row between"><span><b>${esc(i.to_name)}</b> · ${esc(i.role_name)}<br>
       ${statusPill(i.status)}</span><a class="btn small" href="#/invitation/${i.id}">${i.status === 'draft' ? 'Review' : 'Open'}</a></li>`;
     view.innerHTML = `<a class="back" href="#/project/${p.id}">← ${esc(p.name)}</a>
       <div class="row between"><h1>Captain dashboard</h1><button class="small" data-act="reload">Refresh</button></div>
-      <p class="muted small">${esc(p.window.label)} IST · every number is a count of the records listed below it. Tap a number to jump there.</p>
+      <p class="muted small">${esc(p.window.label)} IST · every number is a count of the records listed below it. Tap a number to jump there.
+        <span id="live-state" class="pill plain"></span></p>
       <div class="grid">
         <button class="tile" data-act="jump" data-to="sec-roster"><b>${d.counts.team_size}</b><span>Team size</span></button>
         <button class="tile" data-act="jump" data-to="sec-filled"><b>${d.counts.filled_roles}</b><span>Filled roles</span></button>
@@ -398,8 +500,9 @@ async function renderDashboard(id) {
         ${d.drafts.length ? `<ul class="plain">${d.drafts.map(invRow).join('')}</ul>` : '<p class="muted">No drafts.</p>'}</div>`;
   };
   await draw();
+  showLiveState();
   // Polling fallback so a teammate accepting on another device shows up without a manual refresh.
-  state.timers.push(setInterval(() => { if (!document.hidden && !$('dialog[open]')) draw().catch(() => {}); }, 8000));
+  state.timers.push(setInterval(() => { if (!document.hidden && !$('dialog[open]')) draw().then(showLiveState).catch(() => {}); }, 8000));
 }
 actions.reload = () => router();
 actions.jump = (el) => document.getElementById(el.dataset.to).scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -718,12 +821,22 @@ actions.decline = async (el) => {
 // ---------- inbox -------------------------------------------------------------------------------
 async function renderInbox() {
   const { items } = await api('/notifications');
+  let push = { server_configured: false, my_devices: 0 };
+  try { push = await api('/push/status'); } catch { /* the inbox does not depend on it */ }
+  let phone = null;
+  try { phone = native && native.pushStatus ? JSON.parse(native.pushStatus()) : null; } catch { /* ignore */ }
+  const pushLine = !push.server_configured
+    ? 'Remote push is not set up on this server (no Firebase credentials), so new items arrive as inbox updates only.'
+    : push.my_devices
+      ? `Remote push is on for ${push.my_devices} of your phones. Items sent that way are marked “push”.`
+      : 'Remote push is set up on the server, but none of your phones is registered yet.';
   view.innerHTML = `<h1>Inbox</h1>
-    <p class="muted small">In-app inbox, stored on the server. It works without push notifications.</p>
+    <p class="muted small">In-app inbox, stored on the server. It works without push notifications. ${pushLine}
+      ${phone ? `This phone: ${esc(phone.summary)}` : ''}</p>
     ${items.length ? items.map((n) => `<a class="card link" href="${n.invitation_id ? '#/invitation/' + n.invitation_id : '#/project/' + n.project_id}">
       <div class="row between"><h3>${esc(n.title)}</h3>${n.is_read ? '' : '<span class="pill">New</span>'}</div>
       <p class="small">${esc(n.body)}</p>
-      <p class="small muted">${esc(when(n.created_at))} · ${n.channel === 'push' ? 'also sent as a push notification' : 'inbox update'}</p></a>`).join('')
+      <p class="small muted">${esc(when(n.created_at))} · ${n.channel === 'push' ? 'inbox + verified remote push' : 'inbox update (no remote push)'}</p></a>`).join('')
       : '<div class="card empty">Your inbox is empty.</div>'}`;
   if (items.some((n) => !n.is_read)) { await api('/notifications/read', { method: 'POST' }); refreshUnread(); }
 }
@@ -775,6 +888,9 @@ async function renderJoin(code) {
       <label for="code">Team join code</label>
       <div class="row"><input id="code" name="code" style="flex:1" required value="${esc(code || '')}" placeholder="e.g. FINPULSE-2026" autocapitalize="characters">
         <button type="submit">Look up</button></div>
+      ${native && native.scanQr ? `<div class="row section"><button type="button" class="primary" data-act="scanQr">Scan team QR</button>
+        <span class="muted small">or type the code above</span></div>`
+        : '<p class="muted small" style="margin-top:8px">In the Android app you can scan the team QR instead of typing.</p>'}
     </form>
     ${error ? `<div class="card bad"><p>${esc(error)}</p></div>` : ''}
     ${preview ? `<div class="card"><h2>${esc(preview.project.name)}</h2><p>${esc(preview.project.goal)}</p>
@@ -789,6 +905,18 @@ async function renderJoin(code) {
           <div class="row section"><button class="primary" type="submit">Join team</button></div></form>`
         : '<div class="banner warn">This team has no open roles left.</div>'}</div>` : ''}`;
 }
+// QR scanning is native (camera). The shell answers with onQrResult(text) or onQrError(message).
+actions.scanQr = () => native.scanQr();
+window.onQrResult = (text) => {
+  const found = String(text).trim().match(/(?:join\/|^)([A-Za-z0-9][A-Za-z0-9-]{3,39})\/?$/);
+  if (!found) { toast('That QR code is not a SquadSync team code'); return; }
+  const next = '#/join/' + encodeURIComponent(found[1].toUpperCase());
+  if (location.hash === next) router(); else location.hash = next;     // preview first; joining needs a confirm
+};
+window.onQrError = (message) => toast(message);
+// A tapped notification opens the invitation it is about.
+window.openInvitation = (id) => { location.hash = '#/invitation/' + Number(id); };
+
 actions.lookupCode = (form) => {
   const next = '#/join/' + encodeURIComponent(new FormData(form).get('code').trim());
   if (location.hash === next) router(); else location.hash = next;

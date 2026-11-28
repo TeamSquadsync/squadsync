@@ -28,6 +28,8 @@ class Settings:
         self.demo_enabled = os.environ.get("SQUADSYNC_DEMO", "1") == "1"
         self.gemini_api_key = os.environ.get("GEMINI_API_KEY", "").strip()
         self.gemini_model = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-2.5-flash"
+        # Path to a Firebase service-account JSON. Empty = no remote push (the inbox still works).
+        self.firebase_credentials = os.environ.get("FIREBASE_CREDENTIALS", "").strip()
 
     @property
     def assistant_mode(self) -> str:

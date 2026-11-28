@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:id="@+id/menu_profile" android:title="@string/menu_profile" />
+    <item android:id="@+id/menu_scan" android:title="@string/menu_scan" />
     <item android:id="@+id/menu_theme" android:title="@string/menu_theme" />
     <item android:id="@+id/menu_lock" android:title="@string/menu_lock" />
     <item android:id="@+id/menu_reload" android:title="@string/menu_reload" />

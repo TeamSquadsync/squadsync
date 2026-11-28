@@ -1,10 +1,14 @@
 package app.squadsync.android
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.speech.RecognizerIntent
@@ -23,13 +27,17 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import app.squadsync.android.databinding.ActivityMainBinding
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.zxing.client.android.Intents
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import java.io.ByteArrayInputStream
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /**
- * The native shell. It owns sign-in state, the lock screen, the toolbar and the native features;
- * the shared web UI (feed, forms, dashboards, assistant) runs inside a locked-down WebView.
+ * The native shell. It owns sign-in state, the lock screen, the toolbar and the native features
+ * (biometrics, voice, QR camera, notifications, offline cache); the shared web UI (feed, forms,
+ * dashboards, assistant) runs inside a locked-down WebView.
  */
 class MainActivity : AppCompatActivity() {
     private lateinit var ui: ActivityMainBinding
@@ -40,8 +48,11 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var unlocked = false        // read by the bridge from a WebView thread
     @Volatile private var pageTrusted = false     // true only while our own backend's page is showing
     private var webStarted = false
+    private var pageReady = false
     private var loadFailed = false
     private var stoppedAt = 0L
+    private var pendingInvitation: Int? = null    // from a tapped notification, opened once the page is ready
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private val voiceLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -57,6 +68,18 @@ class MainActivity : AppCompatActivity() {
             ProfileActivity.RESULT_SIGNED_OUT -> goToLogin(null)
         }
     }
+
+    // The scanner only reads the code. The web UI then shows a preview; joining needs an explicit confirm.
+    private val scanLauncher = registerForActivityResult(ScanContract()) { result ->
+        val text = result.contents
+        when {
+            text != null -> js("window.onQrResult && window.onQrResult(${JSONObject.quote(text)})")
+            result.originalIntent?.hasExtra(Intents.Scan.MISSING_CAMERA_PERMISSION) == true ->
+                js("window.onQrError && window.onQrError('Camera permission is needed to scan. You can type the join code instead.')")
+        }
+    }
+
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -85,6 +108,7 @@ class MainActivity : AppCompatActivity() {
                 else moveTaskToBack(true)
             }
         })
+        rememberDeepLink(intent)
 
         // Already unlocked if we were recreated (theme change) or the user has just typed their password.
         val alreadyUnlocked = savedInstanceState?.getBoolean(STATE_UNLOCKED)
@@ -96,21 +120,30 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        rememberDeepLink(intent)
+        openPendingInvitation()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_UNLOCKED, unlocked)
         if (webStarted) outState.putBundle(STATE_WEB, Bundle().also { ui.web.saveState(it) })
     }
 
-    override fun onStop() {
-        super.onStop()
-        stoppedAt = SystemClock.elapsedRealtime()
-    }
-
     override fun onStart() {
         super.onStart()
         val away = SystemClock.elapsedRealtime() - stoppedAt
         if (unlocked && stoppedAt > 0 && away > RELOCK_AFTER_MS && AppSettings.biometricEnabled(this)) lock()
+        watchNetwork()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        stoppedAt = SystemClock.elapsedRealtime()
+        networkCallback?.let { runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } }
+        networkCallback = null
     }
 
     // ---------- toolbar ----------------------------------------------------------------
@@ -121,6 +154,10 @@ class MainActivity : AppCompatActivity() {
         ui.toolbar.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 R.id.menu_profile -> if (unlocked) openProfile()
+                R.id.menu_scan -> if (unlocked && pageReady) {
+                    js("location.hash = '#/join'")
+                    scanQr()
+                }
                 R.id.menu_theme -> AppSettings.setTheme(this, if (AppSettings.isDark(this)) "light" else "dark")
                 R.id.menu_lock ->
                     if (AppSettings.biometricEnabled(this)) lock()
@@ -169,11 +206,40 @@ class MainActivity : AppCompatActivity() {
         if (!webStarted) {
             webStarted = true
             if (savedWebState == null || ui.web.restoreState(savedWebState) == null) ui.web.loadUrl("$baseUrl/")
+            Push.registerDevice(this)
+            askForNotificationsOnce()
         } else if (!loadFailed) {
             ui.web.visibility = View.VISIBLE
+            openPendingInvitation()
         } else {
-            ui.errorView.visibility = View.VISIBLE
+            showOffline(null)
         }
+    }
+
+    private fun askForNotificationsOnce() {
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !Notifier.allowed(this)
+            && !prefs.getBoolean("asked_notifications", false)) {
+            prefs.edit().putBoolean("asked_notifications", true).apply()
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    // ---------- notifications -> the right invitation -------------------------------------
+
+    private fun rememberDeepLink(intent: Intent?) {
+        val id = intent?.getIntExtra(Notifier.EXTRA_INVITATION_ID, 0) ?: 0
+        if (id > 0) {
+            pendingInvitation = id
+            intent?.removeExtra(Notifier.EXTRA_INVITATION_ID)
+        }
+    }
+
+    private fun openPendingInvitation() {
+        val id = pendingInvitation ?: return
+        if (!unlocked || !pageReady || !pageTrusted) return      // tried again after unlock / page load
+        pendingInvitation = null
+        js("window.openInvitation && window.openInvitation($id)")
     }
 
     // ---------- the locked-down WebView ------------------------------------------------------
@@ -218,33 +284,67 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 pageTrusted = isOurBackend(url?.let(Uri::parse))
+                pageReady = false
                 loadFailed = false
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
                 pageTrusted = isOurBackend(url?.let(Uri::parse))
                 if (!loadFailed && unlocked) {
+                    pageReady = true
                     ui.errorView.visibility = View.GONE
                     ui.web.visibility = View.VISIBLE
+                    openPendingInvitation()
                 }
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (!request.isForMainFrame) return
                 loadFailed = true
+                pageReady = false
                 pageTrusted = false
-                ui.web.visibility = View.INVISIBLE
-                ui.errorDetail.text = "$baseUrl\n${error.description}\n\n" +
-                    "Check that the backend is running and that this phone can reach that address."
-                if (unlocked) ui.errorView.visibility = View.VISIBLE
+                if (unlocked) showOffline(error.description?.toString())
             }
         }
+    }
+
+    /** The server could not be reached: show what the phone has cached, labelled with when it was saved. */
+    private fun showOffline(reason: String?) {
+        ui.web.visibility = View.INVISIBLE
+        val hasCache = OfflineScreen.fill(this, ui.offlineContainer)
+        ui.errorTitle.setText(if (hasCache) R.string.offline_title else R.string.cant_reach_title)
+        ui.errorDetail.text = if (hasCache) {
+            "Showing what this phone saved. Last synced ${OfflineScreen.formatTime(OfflineCache.lastSync(this))}.\n" +
+                "It refreshes by itself when the connection is back."
+        } else {
+            "$baseUrl\n${reason.orEmpty()}\n\nCheck that the backend is running and that this phone can reach that address."
+        }
+        ui.errorView.visibility = View.VISIBLE
+        ui.errorView.scrollTo(0, 0)
     }
 
     private fun reload() {
         ui.errorView.visibility = View.GONE
         loadFailed = false
         ui.web.loadUrl("$baseUrl/")
+    }
+
+    /** Refresh as soon as the phone is back online; tell the web UI when the connection drops. */
+    private fun watchNetwork() {
+        if (networkCallback != null) return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = runOnUiThread {
+                if (isFinishing || !webStarted) return@runOnUiThread
+                ui.web.setNetworkAvailable(true)
+                if (loadFailed && unlocked) reload()
+            }
+
+            override fun onLost(network: Network) = runOnUiThread {
+                if (!isFinishing && webStarted) ui.web.setNetworkAvailable(false)
+            }
+        }
+        runCatching { getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(callback) }
+            .onSuccess { networkCallback = callback }
     }
 
     private fun js(code: String) {
@@ -278,9 +378,24 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Opens the camera scanner (it asks for the camera permission itself the first time). */
+    fun scanQr() {
+        val options = ScanOptions()
+            .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            .setPrompt(getString(R.string.scan_prompt))
+            .setBeepEnabled(false)
+            .setOrientationLocked(false)
+        try {
+            scanLauncher.launch(options)
+        } catch (e: Exception) {
+            js("window.onQrError && window.onQrError('The camera could not be opened. You can type the join code instead.')")
+        }
+    }
+
     fun signOut(askServer: Boolean) {
         val token = session.token()
         unlocked = false
+        if (token != null) Push.unregisterDevice(this, baseUrl, token)
         session.signOutLocally()
         if (askServer && token != null) {
             // Best effort: also end the session on the server. Local sign-out never waits for it.

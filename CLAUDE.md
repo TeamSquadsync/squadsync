@@ -20,7 +20,9 @@ backend/
     assistant.py    interpretation, the two tools, demo mode, result views
     gemini.py       small REST client for Gemini tool calling (replaceable)
     seed.py         fictional demo data + demo-only reset
-  tests/            pytest: matching unit tests + API tests
+    events.py       live sync: WebSocket clients + broadcast("something changed")
+    push.py         FCM HTTP v1 delivery + device tokens (only active with FIREBASE_CREDENTIALS)
+  tests/            pytest: matching unit tests, API tests, Phase 3 tests (QR, live sync, push)
   scripts/verify_phase1.py   checks against a RUNNING server
 web/                index.html, styles.css, app.js (vanilla, no build step)
 android/            Kotlin shell + WebView (Phase 2)
@@ -65,11 +67,35 @@ cd android
   `NativeBridge` (the only JS-callable methods), `SessionStore` (Keystore-encrypted token), `Biometrics`,
   `AppSettings`, `Api`.
 - Bridge contract (`window.SquadSyncNative`, used in `web/app.js`): `getToken`, `getTheme`, `setTheme`,
-  `openProfile`, `startVoice`, `confirmBiometric`, `onLogout`, `requireLogin`. Native calls back into
-  `window.onVoiceResult(text)`, `onVoiceError(msg)`, `onBiometricResult(ok, why)`, `onProfileChanged()`.
+  `openProfile`, `startVoice`, `confirmBiometric`, `onLogout`, `requireLogin`, `scanQr`, `saveOffline`,
+  `notifyInbox`, `pushStatus`. Native calls back into `window.onVoiceResult(text)`, `onVoiceError(msg)`,
+  `onBiometricResult(ok, why)`, `onProfileChanged()`, `onQrResult(text)`, `onQrError(msg)`,
+  `openInvitation(id)`.
   Add a method only when the web UI needs one; every method must go through `bridgeAllowed()`.
 - WebView rules: navigation and every sub-request are limited to the backend origin; other https links open
   in the phone's browser; no file/content access. In the app the token never goes into localStorage.
+
+## Phase 3 behaviour to keep
+
+- **QR**: payload is `squadsync://join/<CODE>` everywhere (server SVG via `GET /api/projects/{id}/qr`, native
+  bitmap on the offline pass). Scanning only reads the code; the web join page shows a preview and joining
+  needs an explicit confirm. The server rechecks eligibility and capacity (`409` if the role was just filled).
+- **Live sync**: `/ws`, first message `{"type":"auth","token":...}`. The `tell_open_clients` middleware in
+  `main.py` broadcasts `{"type":"changed"}` after every successful write; messages carry no data. Clients
+  re-fetch the current screen (only routes flagged `live` in `web/app.js`, never a form being edited).
+  Polling (unread every 10 s, dashboard every 8 s) stays as the fallback.
+- **Push**: the inbox row is written inside the approve transaction. FCM is an extra sent afterwards by
+  `push.deliver_invitation`; a row becomes `channel='push'` only when FCM accepted it. Server needs
+  `FIREBASE_CREDENTIALS`; the app needs the four `squadsync.firebase.*` values in `android/local.properties`
+  (no `google-services.json`, no google-services plugin). Android notifications always carry a source label
+  (`Remote push` / `Inbox update · not a remote push` / `Local test · not a remote push`).
+- **Offline**: the web UI hands copies of loaded data to `OfflineCache` (`profile`, `pass`, `project`,
+  `dashboard`), encrypted with the Keystore key and timestamped. When the page cannot load, `OfflineScreen`
+  draws them natively with a last-synced label; it reloads on reconnect; sign-out deletes the cache.
+  In the web UI, actions not in `WORKS_OFFLINE` are refused while `navigator.onLine` is false.
+- Emulator QR testing: `%LOCALAPPDATA%\Android\Sdk\emulatoresources\Toren1BD.posters` has an added
+  `poster squadsync` block showing `squadsync_qr.png` (FINPULSE-2026); original saved as `.posters.orig`.
+  Start the emulator with `-camera-back virtualscene`.
 
 Demo accounts: every seeded user has password `demo1234`; captain is `aarav@squadsync.demo`.
 Reset demo data: `POST /api/demo/reset` (or the button on the sign-in screen).

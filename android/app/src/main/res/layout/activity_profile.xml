@@ -165,6 +165,35 @@
                 android:visibility="gone" />
 
             <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="@string/notifications"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/pushStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textAppearance="?attr/textAppearanceBodySmall"
+                android:textColor="@color/muted" />
+
+            <Button
+                android:id="@+id/allowNotifications"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/allow_notifications"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/testNotification"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/test_notification" />
+
+            <TextView
                 android:id="@+id/serverText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

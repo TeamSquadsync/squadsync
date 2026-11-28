@@ -24,7 +24,13 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 1
-        versionName = "0.2.0"
+        versionName = "0.3.0"
+
+        // Firebase client settings for push. All four empty = push is off and the app still builds and runs.
+        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${setting("squadsync.firebase.projectId")}\"")
+        buildConfigField("String", "FIREBASE_APP_ID", "\"${setting("squadsync.firebase.appId")}\"")
+        buildConfigField("String", "FIREBASE_API_KEY", "\"${setting("squadsync.firebase.apiKey")}\"")
+        buildConfigField("String", "FIREBASE_SENDER_ID", "\"${setting("squadsync.firebase.senderId")}\"")
     }
 
     buildFeatures {
@@ -61,4 +67,7 @@ dependencies {
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("com.google.android.material:material:1.13.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")          // QR camera scanner + QR drawing
+    implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
+    implementation("com.google.firebase:firebase-messaging")               // push; configured at runtime, no google-services.json
 }
