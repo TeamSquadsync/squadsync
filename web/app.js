@@ -736,6 +736,7 @@ const slotRow = (s = { day: 5, start: 840, end: 1080 }) => `<div class="slot-row
   <button type="button" class="small ghost" data-act="removeRow">Remove</button></div>`;
 
 async function renderProfile() {
+  if (native) { native.openProfile(); location.hash = '#/feed'; return; }   // any link to the profile opens the native screen
   const u = state.user = await api('/me');
   view.innerHTML = `<h1>Your profile</h1>
     <p class="muted small">${esc(u.email)} · one profile, shared by the web and the Android app. Captains are matched against exactly what you enter here.</p>

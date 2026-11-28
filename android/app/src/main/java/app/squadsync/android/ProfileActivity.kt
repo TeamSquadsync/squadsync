@@ -146,6 +146,9 @@ class ProfileActivity : AppCompatActivity() {
         ui.slotContainer.removeAllViews()
         for (slot in slots) {
             val row = RowSlotBinding.inflate(layoutInflater, ui.slotContainer, true)
+            // Every row's spinner has the same view id. Without this, Android's automatic state restore
+            // (after a theme change or rotation) copies one row's day into all of them. `slots` is the truth.
+            row.daySpinner.isSaveEnabled = false
             row.daySpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, DAYS)
             row.daySpinner.setSelection(slot.day)
             row.daySpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
