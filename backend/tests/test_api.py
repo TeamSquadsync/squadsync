@@ -120,7 +120,7 @@ def test_draft_sends_nothing_then_approve_is_idempotent_and_authorised(client):
     # A pending invitation leaves the role open; approving applied the Sunday window.
     dash = client.get(f"/api/projects/{project['id']}/dashboard", headers=aarav).json()
     assert dash["counts"] == {"team_size": 1, "filled_roles": 1, "open_roles": 2,
-                              "pending_invitations": 1, "drafts": 0}
+                              "pending_invitations": 1, "drafts": 0, "join_requests": 0}
     assert dash["project"]["window"]["label"] == "Sunday 2–6 PM"
     assert client.put(f"/api/invitations/{draft['id']}", headers=aarav,
                       json={"message": "changed after send"}).status_code == 409
@@ -139,7 +139,7 @@ def test_accept_updates_roster_and_dashboard(client):
 
     dash = client.get(f"/api/projects/{project['id']}/dashboard", headers=aarav).json()
     assert dash["counts"] == {"team_size": 2, "filled_roles": 2, "open_roles": 1,
-                              "pending_invitations": 0, "drafts": 0}
+                              "pending_invitations": 0, "drafts": 0, "join_requests": 0}
     assert {m["name"]: m["role"] for m in dash["roster"]} == \
            {"Aarav Mehta": "Backend developer", "Ananya Iyer": "Frontend developer"}
     assert [r["name"] for r in dash["open_roles"]] == ["Pitch lead"]

@@ -31,6 +31,7 @@ Invoke-Check "Browser: QR, live sync, offline" @("backend\scripts\browser_checks
 Invoke-Check "Browser: role filled after preview" @("backend\scripts\browser_checks\stale_join_preview.py", $Url)
 Invoke-Check "Browser: tasks, stars, meetings" @("backend\scripts\browser_checks\tasks_meetings.py", $Url)
 Invoke-Check "Browser: leaving and removing" @("backend\scripts\browser_checks\team_exit.py", $Url)
+Invoke-Check "Browser: join requests" @("backend\scripts\browser_checks\join_requests.py", $Url)
 
 Write-Host "`n=== Summary ===" -ForegroundColor Cyan
 $results | Format-Table -AutoSize

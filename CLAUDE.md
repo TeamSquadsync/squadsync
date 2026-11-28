@@ -21,6 +21,7 @@ backend/
     tasks.py        tasks + star reputation (counted from approved tasks, never stored)
     meetings.py     meeting requests, Meet link, 15-minute reminders
     membership.py   a member leaves / the captain removes a member; the other side is notified
+    join_requests.py  a student asks for an open role; the captain approves or rejects; both notified
     inbox.py        notify(): the one place that writes inbox notifications (each has a `route`)
     assistant.py    interpretation, the two tools, demo mode, result views
     gemini.py       small REST client for Gemini tool calling (replaceable)
@@ -48,7 +49,7 @@ backend\.venv\Scripts\python -m pip install -r backend\requirements.txt
 # run backend + web UI  ->  http://localhost:8000
 backend\.venv\Scripts\python -m uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8000 --reload
 
-# every automated check (pytest + live API + 6 browser suites); needs the backend running
+# every automated check (pytest + live API + 7 browser suites); needs the backend running
 # (it resets DEMO data: with the shared DATABASE_URL in .env that is the live site's demo data.
 #  To test without touching it, start a second server with DATABASE_URL= empty on another port
 #  and run  .\scripts\check-all.ps1 -Url http://127.0.0.1:8001 )
@@ -169,6 +170,23 @@ Reset demo data: `POST /api/demo/reset` (or the button on the sign-in screen).
   keeps idle connections open; opening one takes seconds.
 - Browser checks must poll for a result (`wait` / `settles`), never sleep a fixed time after a click.
 - `SUM()` is a Decimal in MySQL; the adapter converts it. Keep new aggregates going through `conn.execute`.
+
+## Join requests (rules to keep)
+
+- Table `join_requests` (in both schemas): `pending -> approved | rejected | withdrawn | expired`.
+  One pending request per student per team (partial unique index on SQLite, `live` column on MySQL).
+- Who may ask is decided by `matching.evaluate`: the student must list every required skill.
+  Availability does NOT block a request; the fit (full / partial / none) is shown to the captain.
+- `approve` needs `{"confirm": true}`, is captain-only, and fills the role through the same
+  `_fill_role` as invitations and join codes, so the last place still has exactly one winner.
+  A repeat returns `already_approved`.
+- `_fill_role` closes requests it settles, whatever filled the role: other students waiting for that
+  role become `expired` and are notified (`join_request_closed`); the new member's own waiting
+  requests on that team become `withdrawn`.
+- Every decision notifies the candidate in the same transaction (`join_request_approved`,
+  `join_request_rejected`). Withdrawing notifies nobody. The captain's notice opens
+  `#/project/:id/requests`.
+- The dashboard has a `join_requests` count and list; exact-count checks include it.
 
 ## Leaving a team, removing a member (rules to keep)
 

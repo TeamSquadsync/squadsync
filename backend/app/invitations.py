@@ -139,6 +139,25 @@ def _fill_role(conn: sqlite3.Connection, project_id: int, role_id: int, user_id:
     # Other live invitations for this role can no longer be accepted.
     conn.execute("UPDATE invitations SET status = 'expired', updated_at = ? "
                  "WHERE role_id = ? AND status IN ('draft','sent') AND to_user != ?", (now(), role_id, user_id))
+    _close_join_requests(conn, project_id, role_id, user_id)
+
+
+def _close_join_requests(conn: sqlite3.Connection, project_id: int, role_id: int, user_id: int) -> None:
+    """Caller must hold a tx(). Join requests that this fill has settled: other students waiting for
+    the same role are told it is gone; the new member's own waiting requests here no longer apply."""
+    waiting = conn.execute(
+        "SELECT q.id, q.user_id, r.name AS role_name, p.name AS project_name FROM join_requests q "
+        "JOIN project_roles r ON r.id = q.role_id JOIN projects p ON p.id = q.project_id "
+        "WHERE q.role_id = ? AND q.status = 'pending' AND q.user_id != ?", (role_id, user_id)).fetchall()
+    for q in waiting:
+        conn.execute("UPDATE join_requests SET status = 'expired', decided_at = ?, updated_at = ? "
+                     "WHERE id = ? AND status = 'pending'", (now(), now(), q["id"]))
+        _notify(conn, q["user_id"], "join_request_closed",
+                f"The {q['role_name']} role on {q['project_name']} was filled",
+                "Your join request is closed. Other open roles are listed on the project page.",
+                project_id=project_id)
+    conn.execute("UPDATE join_requests SET status = 'withdrawn', decided_at = ?, updated_at = ? "
+                 "WHERE project_id = ? AND user_id = ? AND status = 'pending'", (now(), now(), project_id, user_id))
 
 
 def accept(conn: sqlite3.Connection, user: sqlite3.Row, inv_id: int) -> dict:

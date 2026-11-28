@@ -115,6 +115,24 @@ SCHEMA = [
         FOREIGN KEY (from_user) REFERENCES users(id) ON DELETE CASCADE,
         FOREIGN KEY (to_user) REFERENCES users(id) ON DELETE CASCADE
     )""",
+    """CREATE TABLE IF NOT EXISTS join_requests (
+        id            BIGINT PRIMARY KEY AUTO_INCREMENT,
+        project_id    BIGINT NOT NULL,
+        role_id       BIGINT NOT NULL,
+        user_id       BIGINT NOT NULL,
+        message       VARCHAR(600) NOT NULL DEFAULT '',
+        status        VARCHAR(12) NOT NULL DEFAULT 'pending',
+        decision_note VARCHAR(400) NOT NULL DEFAULT '',
+        created_at    VARCHAR(24) NOT NULL,
+        updated_at    VARCHAR(24) NOT NULL,
+        decided_at    VARCHAR(24) NULL,
+        live          TINYINT GENERATED ALWAYS AS (CASE WHEN status = 'pending' THEN 1 ELSE NULL END) VIRTUAL,
+        CONSTRAINT join_requests_status CHECK (status IN ('pending','approved','rejected','withdrawn','expired')),
+        UNIQUE KEY one_pending_join_request (project_id, user_id, live),
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+        FOREIGN KEY (role_id) REFERENCES project_roles(id) ON DELETE CASCADE,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    )""",
     """CREATE TABLE IF NOT EXISTS tasks (
         id           BIGINT PRIMARY KEY AUTO_INCREMENT,
         project_id   BIGINT NOT NULL,
@@ -206,7 +224,8 @@ SCHEMA = [
         FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
     )""",
 ]
-TABLES = ["users", "availability", "sessions", "projects", "project_roles", "invitations", "tasks", "meetings",
+TABLES = ["users", "availability", "sessions", "projects", "project_roles", "invitations", "join_requests",
+          "tasks", "meetings",
           "notifications", "devices", "assistant_runs"]
 
 

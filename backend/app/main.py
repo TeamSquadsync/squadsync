@@ -12,7 +12,8 @@ from fastapi import (BackgroundTasks, Depends, FastAPI, Header, HTTPException, R
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import assistant, db_mysql, invitations, meetings, membership, push, repo, seed, tasks
+from . import (assistant, db_mysql, invitations, join_requests, meetings, membership, push, repo, seed,
+               tasks)
 from .config import WEB_DIR, settings
 from .db import connect, database_name, get_db, init_db, integrity_errors, now, tx
 from .events import live
@@ -208,6 +209,15 @@ class MeetingLinkBody(BaseModel):
 class DeviceBody(BaseModel):
     token: str = Field(min_length=20, max_length=512)
     platform: str = Field(default="android", max_length=20)
+
+
+class JoinRequestBody(BaseModel):
+    role_id: int
+    message: str = Field(default="", max_length=500)
+
+
+class DecisionBody(BaseModel):
+    note: str = Field(default="", max_length=300)
 
 
 class JoinBody(BaseModel):
@@ -437,13 +447,14 @@ def dashboard(project_id: int, user=Depends(current_user), conn: sqlite3.Connect
     pending = [i for i in invs if i["status"] == "sent"]
     drafts = [i for i in invs if i["status"] == "draft"]
     filled = [r for r in project["roles"] if r["filled_by"]]
+    asking = join_requests.list_for_project(conn, project)["pending"]
     # Every count is the length of the list returned beside it.
     return {"project": project,
             "counts": {"team_size": len(project["roster"]), "filled_roles": len(filled),
                        "open_roles": len(project["open_roles"]), "pending_invitations": len(pending),
-                       "drafts": len(drafts)},
+                       "drafts": len(drafts), "join_requests": len(asking)},
             "roster": project["roster"], "filled_roles": filled, "open_roles": project["open_roles"],
-            "pending_invitations": pending, "drafts": drafts}
+            "pending_invitations": pending, "drafts": drafts, "join_requests": asking}
 
 
 @app.get("/api/projects/{project_id}/matches")
@@ -611,6 +622,47 @@ def join(code: str, body: JoinBody, user=Depends(current_user), conn: sqlite3.Co
     if not body.confirm:
         raise HTTPException(400, "Joining needs an explicit confirmation")
     return invitations.join_by_code(conn, user, code, body.role_id)
+
+
+# ---------- join requests: a student asks, the captain decides -----------------------------
+
+@app.get("/api/projects/{project_id}/request-options")
+def join_request_options(project_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    return join_requests.options(conn, user, _project_or_404(conn, project_id, user))
+
+
+@app.post("/api/projects/{project_id}/requests")
+def send_join_request(project_id: int, body: JoinRequestBody, background: BackgroundTasks,
+                      user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    background.add_task(push.deliver_untried)
+    return join_requests.create(conn, user, _project_or_404(conn, project_id, user), body.role_id, body.message)
+
+
+@app.get("/api/projects/{project_id}/requests")
+def list_join_requests(project_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    project = _captain_project(conn, project_id, user)
+    return {"project": project, **join_requests.list_for_project(conn, project)}
+
+
+@app.post("/api/requests/{request_id}/approve")
+def approve_join_request(request_id: int, body: ConfirmBody, background: BackgroundTasks,
+                         user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    if not body.confirm:
+        raise HTTPException(400, "Approving a join request needs an explicit confirmation")
+    background.add_task(push.deliver_untried)
+    return join_requests.approve(conn, user, request_id)
+
+
+@app.post("/api/requests/{request_id}/reject")
+def reject_join_request(request_id: int, body: DecisionBody, background: BackgroundTasks,
+                        user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    background.add_task(push.deliver_untried)
+    return join_requests.reject(conn, user, request_id, body.note)
+
+
+@app.post("/api/requests/{request_id}/withdraw")
+def withdraw_join_request(request_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    return join_requests.withdraw(conn, user, request_id)
 
 
 # ---------- leaving a team, removing a member ----------------------------------------

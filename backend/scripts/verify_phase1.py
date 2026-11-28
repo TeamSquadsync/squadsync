@@ -125,7 +125,7 @@ def main() -> int:
     check("Acceptance updates roster, open roles and dashboard",
           acc.status_code == 200 and roster.get("Ananya Iyer") == "Frontend developer"
           and dash["counts"] == {"team_size": 2, "filled_roles": 2, "open_roles": 1,
-                                 "pending_invitations": 0, "drafts": 0}
+                                 "pending_invitations": 0, "drafts": 0, "join_requests": 0}
           and dash["project"]["window"]["label"] == "Sunday 2–6 PM",
           f"{roster}; counts={dash['counts']}")
 

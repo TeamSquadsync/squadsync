@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS project_roles (
     required_skills TEXT NOT NULL DEFAULT '[]',     -- JSON list
     filled_by       INTEGER REFERENCES users(id) ON DELETE SET NULL,
     filled_at       TEXT,
-    filled_via      TEXT,                           -- captain | invitation | join_code
+    filled_via      TEXT,                           -- captain | invitation | join_code | request
     position        INTEGER NOT NULL DEFAULT 0
 );
 -- A student holds at most one slot per project.
@@ -92,6 +92,24 @@ CREATE TABLE IF NOT EXISTS invitations (
 -- At most one live (draft or sent) invitation per student per role.
 CREATE UNIQUE INDEX IF NOT EXISTS one_live_invitation
     ON invitations(role_id, to_user) WHERE status IN ('draft','sent');
+
+-- A student asking the captain for an open role. See join_requests.py for the life cycle.
+CREATE TABLE IF NOT EXISTS join_requests (
+    id            INTEGER PRIMARY KEY,
+    project_id    INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    role_id       INTEGER NOT NULL REFERENCES project_roles(id) ON DELETE CASCADE,
+    user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    message       TEXT NOT NULL DEFAULT '',
+    status        TEXT NOT NULL DEFAULT 'pending'
+                  CHECK (status IN ('pending','approved','rejected','withdrawn','expired')),
+    decision_note TEXT NOT NULL DEFAULT '',
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL,
+    decided_at    TEXT
+);
+-- One waiting request per student per team.
+CREATE UNIQUE INDEX IF NOT EXISTS one_pending_join_request
+    ON join_requests(project_id, user_id) WHERE status = 'pending';
 
 -- In-app inbox. channel says how it was delivered: 'inbox' (always) or 'push' (verified FCM send).
 CREATE TABLE IF NOT EXISTS notifications (

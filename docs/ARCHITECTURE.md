@@ -78,6 +78,9 @@ erDiagram
     PROJECTS ||--o{ INVITATIONS : "recruits with"
     PROJECT_ROLES ||--o{ INVITATIONS : "is offered in"
     USERS ||--o{ INVITATIONS : "sends or receives"
+    PROJECTS ||--o{ JOIN_REQUESTS : "is asked through"
+    PROJECT_ROLES ||--o{ JOIN_REQUESTS : "is asked for in"
+    USERS ||--o{ JOIN_REQUESTS : "asks with"
     INVITATIONS ||--o{ NOTIFICATIONS : triggers
     PROJECTS ||--o{ ASSISTANT_RUNS : "is about"
     PROJECTS ||--o{ TASKS : "has work"
@@ -125,7 +128,7 @@ erDiagram
         string name
         json required_skills
         int filled_by FK "null means open role"
-        string filled_via "captain, invitation or join_code"
+        string filled_via "captain, invitation, join_code or request"
     }
     INVITATIONS {
         int id PK
@@ -137,6 +140,15 @@ erDiagram
         string status "draft, sent, accepted, declined, cancelled, expired"
         json evidence "the match facts shown to the captain"
         string idempotency_key
+    }
+    JOIN_REQUESTS {
+        int id PK
+        int project_id FK
+        int role_id FK
+        int user_id FK
+        string message
+        string status "pending, approved, rejected, withdrawn, expired"
+        string decision_note "the captain's note on a rejection"
     }
     NOTIFICATIONS {
         int id PK
@@ -285,6 +297,11 @@ Both run the same backend tests and the same live and browser suites.
 - **Stars are awarded once, by the captain, for finished work.** Approval is a conditional update from
   `submitted` to `approved`; a repeat changes nothing, and a captain's own task earns no stars.
   Reputation is shown as evidence beside a match and never changes eligibility or ranking.
+- **A join request never bypasses the rules.** Only a student who lists every required skill can
+  ask (the same `matching.py` check as everywhere else); the captain sees their profile and how
+  their hours fit, and decides. Approval fills the role through the same single code path as an
+  accepted invitation or a join code, so it is equally race-safe, and every decision notifies the
+  candidate in the same transaction.
 - **Ending a membership is a conditional update too.** A member leaving, or the captain removing
   them, empties the slot only if that person still holds it, and writes the notice to the other side
   in the same transaction. Leave racing remove changes the roster once and sends one notice. Removal

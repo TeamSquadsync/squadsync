@@ -9,7 +9,7 @@ Google APIs image). **No physical phone was used.**
 
 | Status | Meaning | Count |
 |---|---|---|
-| ✅ Automated | A script in this repo checks it. Re-run with `.\scripts\check-all.ps1`. | 145 checks in 8 suites, all passing |
+| ✅ Automated | A script in this repo checks it. Re-run with `.\scripts\check-all.ps1`. | 169 checks in 9 suites, all passing |
 | 🟢 Emulator | Exercised by hand-driven commands on the Android emulator. Not a saved suite. | 21 areas, all passed |
 | 🟡 Compiles only | Builds, but was never run. | 2 items |
 | 📱 Needs a phone | Cannot be shown on an emulator. | 6 items |
@@ -21,7 +21,7 @@ Google APIs image). **No physical phone was used.**
 
 | Suite | Command | Result |
 |---|---|---|
-| Backend tests | `python -m pytest backend\tests -q` | 47 passed |
+| Backend tests | `python -m pytest backend\tests -q` | 54 passed |
 | Live API checks: real server, real SQLite file | `python backend\scripts\verify_phase1.py` | 12 of 12 |
 | Browser: main flow | `python backend\scripts\browser_checks\web_flow.py` | 22 of 22 |
 | Browser: native bridge contract | `python backend\scripts\browser_checks\native_bridge.py` | 9 of 9 |
@@ -29,6 +29,7 @@ Google APIs image). **No physical phone was used.**
 | Browser: role filled after preview | `python backend\scripts\browser_checks\stale_join_preview.py` | 6 of 6 |
 | Browser: tasks, stars, meetings | `python backend\scripts\browser_checks\tasks_meetings.py` | 19 of 19 |
 | Browser: leaving and removing | `python backend\scripts\browser_checks\team_exit.py` | 16 of 16 |
+| Browser: join requests | `python backend\scripts\browser_checks\join_requests.py` | 17 of 17 |
 
 The browser checks drive the real web UI in headless Microsoft Edge at phone width.
 
@@ -64,6 +65,13 @@ The browser checks drive the real web UI in headless Microsoft Edge at phone wid
 | Demo reset | Fictional rows restored; a real account and its project survive |
 | Tasks and stars | Only the captain assigns and approves; nothing can be approved before it is marked done; the assignee cannot award herself stars; stars must be 1 to 5; a second approval changes nothing; send-back reopens with no stars; a captain's own task earns none; approved tasks cannot be deleted; totals and history match on profile, roster and match suggestions |
 | Meeting requests | Members only; past times and non-Meet links refused; a member's request waits for the captain and only the captain is told; accepting schedules it and notifies the team once; the captain's own request is scheduled at once; link can be added later; decline and cancel are reported |
+| Sending a join request | Only for an open role and only with every required skill (403 otherwise); someone not free in the working hours may ask and the captain is shown that; one waiting request per team; members and the captain cannot ask; asking fills nothing; the captain gets one notice |
+| What the captain reviews | The candidate's skills, preferred roles, experience, availability, stars and the match evidence; never their email; only the captain can list requests |
+| Approving a join request | Captain only; needs a confirmation; fills the role once (a repeat reports already approved); the candidate gets one notice; a decided request cannot be changed |
+| Rejecting and withdrawing | Rejection notifies the candidate with the captain's note and leaves the role open; the decision stays visible to them; they may ask again; withdrawing is silent and only for the candidate |
+| Requests settled another way | When the role is filled, other waiting requests for it close and those students are told; a student who joins with the code has their own request closed without a notice |
+| Two approvals for the last place at the same moment | Exactly one succeeds; one student is approved and the other is told the role was filled |
+| Join requests in the web UI | A visitor sees which roles they may ask for and no join code; sending shows the request as waiting; the captain's notice opens the review screen with the profile; a new request appears by itself; the dashboard count matches its list; approve and reject ask first; each candidate sees the outcome |
 | Leaving a team | Needs a confirmation; the role reopens; the captain gets one notice; a repeat is refused and tells nobody again; the join code is unchanged and the member can rejoin; the captain cannot leave |
 | Removing a member | Captain only (outsider and member refused); needs a confirmation; the member gets one notice; the join code changes and the old one stops working; the removed member loses the team screens |
 | What an exit keeps | Stars and approved tasks stay; unfinished tasks stay on the board marked as left; work finished before leaving can still be approved; someone off the team cannot mark a task done |
@@ -198,10 +206,18 @@ Not checked on the deployed app: the five browser suites (they were run against 
 the same hosted database), the Android app after the switch, and data surviving a Render restart
 (it follows from the data being in TiDB, but nobody restarted the service to watch it).
 
+### Join requests: where it was checked
+
+The seven backend tests for this feature pass on SQLite and on the hosted MySQL-compatible test
+database (with the core API and membership tests, since filling a role changed). The 17 browser
+checks and the full `check-all.ps1` run (9 groups, 169 checks) were run against a local server on
+SQLite, to leave the live site's data alone. Not checked: this feature in the Android app, and
+push delivery of the new notices through real Firebase.
+
 ### Leaving and removing: where it was checked
 
 The five backend tests for this feature pass on SQLite and on the hosted MySQL-compatible test
-database. The 16 browser checks and the full `check-all.ps1` run (8 groups, 145 checks) were run
+database. The 16 browser checks and the full `check-all.ps1` run were run
 against a local server on SQLite, not against the live site's database, to leave its data alone.
 Not checked: this feature in the Android app, and push delivery of the two new notices through
 real Firebase (they use the same path as every other notice).

@@ -84,15 +84,20 @@ def project_dicts(conn: sqlite3.Connection, rows: list, viewer_id: int | None = 
     stars = {r["assignee_id"]: {"stars": r["stars"], "tasks": r["tasks"], "average": round(r["stars"] / r["tasks"], 1)}
              for r in conn.execute("SELECT assignee_id, SUM(stars) AS stars, COUNT(*) AS tasks FROM tasks "
                                    "WHERE status = 'approved' AND stars IS NOT NULL GROUP BY assignee_id")}
-    return [_project(row, viewer_id, roles_by_project[row["id"]], names.get(row["captain_id"], ""), stars)
-            for row in rows]
+    waiting: dict[int, list] = {}
+    for q in conn.execute(f"SELECT id, project_id, role_id, user_id FROM join_requests "
+                          f"WHERE status = 'pending' AND project_id IN ({marks})", [row["id"] for row in rows]):
+        waiting.setdefault(q["project_id"], []).append(q)
+    return [_project(row, viewer_id, roles_by_project[row["id"]], names.get(row["captain_id"], ""), stars,
+                     waiting.get(row["id"], [])) for row in rows]
 
 
 def project_dict(conn: sqlite3.Connection, row: sqlite3.Row, viewer_id: int | None = None) -> dict:
     return project_dicts(conn, [row], viewer_id)[0]
 
 
-def _project(row, viewer_id: int | None, roles: list[dict], captain_name: str, stars: dict) -> dict:
+def _project(row, viewer_id: int | None, roles: list[dict], captain_name: str, stars: dict,
+             waiting: list) -> dict:
     captain = {"name": captain_name}
     roster = [{"user_id": r["filled_by"], "name": r["member_name"], "role": r["name"], "role_id": r["id"],
                "is_captain": r["filled_by"] == row["captain_id"], "joined_at": r["filled_at"],
@@ -118,6 +123,10 @@ def _project(row, viewer_id: int | None, roles: list[dict], captain_name: str, s
         "is_member": viewer_id in member_ids,
         # The join code is the team's "key": only people already on the team see it.
         "join_code": row["join_code"] if viewer_id in member_ids else None,
+        # Join requests waiting for the captain: the captain sees how many, a visitor sees their own.
+        "pending_requests": len(waiting) if viewer_id == row["captain_id"] else None,
+        "my_request": next(({"id": q["id"], "role_id": q["role_id"]} for q in waiting
+                            if q["user_id"] == viewer_id), None),
         "updated_at": row["updated_at"],
     }
 

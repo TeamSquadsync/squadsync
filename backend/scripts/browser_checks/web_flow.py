@@ -237,7 +237,7 @@ async def main():
         tiles = await js("[...document.querySelectorAll('.tile')].map(t=>t.innerText.replace(/\\n+/g,' '))")
         t = await text()
         ok("Captain dashboard updated: team 2, filled 2, open 1, pending 0",
-           [x.split(' ')[0] for x in tiles] == ['2', '2', '1', '0', '0'] and "Ananya Iyer" in t, str(tiles))
+           [x.split(' ')[0] for x in tiles] == ['2', '2', '1', '0', '0', '0'] and "Ananya Iyer" in t, str(tiles))
         await shot("08_dashboard")
 
         # Join by code as Meera + profile edit

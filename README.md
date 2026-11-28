@@ -22,6 +22,9 @@ Once a team exists, two more features keep it working:
 - **Meeting requests.** Any teammate can ask for a Google Meet session (project update, discussion or
   task review). The captain accepts or declines, the team is notified, and everyone gets a reminder
   15 minutes before.
+- **Join requests.** A student can ask the captain for an open role from the project page. The captain
+  reviews their profile, skills, availability and stars, then approves or rejects, and the student is
+  notified either way. Only students who list every required skill can ask.
 - **Leaving and removing.** A member can leave a team and the captain can remove a member, each after
   a confirm step. The other side is notified at once and the role opens again. Earned stars are kept.
   When the captain removes someone, the team's join code and QR change so the old ones stop working.
@@ -226,7 +229,7 @@ shown and demo mode is offered as an explicit choice.
    port, user, password and database name.
 2. Put `DATABASE_URL=mysql://user:password@host:3306/name?ssl=true` in `.env`. If the host gives you
    a `ca.pem` file, use `?ssl_ca=C:/path/to/ca.pem` in place of `?ssl=true`.
-3. Start the backend. It creates the 11 tables and the demo data. `http://localhost:8000/api/health`
+3. Start the backend. It creates the 12 tables and the demo data. `http://localhost:8000/api/health`
    then reports `"database": "mysql"`.
 4. To bring existing accounts and projects across from the SQLite file:
    `backend\.venv\Scripts\python backend\scripts\copy_sqlite_to_mysql.py`
