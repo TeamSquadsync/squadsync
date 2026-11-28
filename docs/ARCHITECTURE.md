@@ -1,0 +1,270 @@
+# SquadSync architecture
+
+Three layers, one database. The diagrams below render on GitHub.
+
+- [Application architecture](#application-architecture)
+- [Database relationships](#database-relationships)
+- [Sequence: match → draft → approve → accept](#sequence-match--draft--approve--accept)
+- [Design rules](#design-rules)
+- [Security](#security)
+- [What would change for a larger deployment](#what-would-change-for-a-larger-deployment)
+
+## Application architecture
+
+```mermaid
+flowchart LR
+    subgraph CLIENTS["Clients"]
+        direction TB
+        subgraph PHONE["Android app (Kotlin)"]
+            direction TB
+            NATIVE["Native shell<br/>sign-in, biometric unlock, toolbar,<br/>profile and settings, offline screen"]
+            HW["Native capabilities<br/>BiometricPrompt, speech recognition,<br/>QR camera, notifications, Keystore"]
+            BRIDGE["NativeBridge<br/>12 allowed methods, own origin only"]
+            WEBVIEW["WebView<br/>loads the web UI from the backend"]
+            NATIVE --- HW
+            NATIVE --- BRIDGE
+            BRIDGE --- WEBVIEW
+        end
+        subgraph BROWSER["Desktop browser"]
+            WEBUI["Web UI<br/>HTML, CSS, vanilla JavaScript"]
+        end
+    end
+
+    subgraph SERVER["Backend (Python, FastAPI)"]
+        direction TB
+        API["REST API + live sync WebSocket<br/>auth, profiles, projects, invitations, inbox"]
+        ASSIST["assistant.py<br/>2 tools: find_team_matches, draft_invitations"]
+        MATCH["matching.py<br/>deterministic rules"]
+        APPROVE["Approval gate<br/>captain only, idempotent"]
+        PUSHMOD["push.py"]
+        DB[("SQLite")]
+        API --> ASSIST
+        API --> APPROVE
+        ASSIST --> MATCH
+        MATCH --> DB
+        APPROVE --> DB
+        APPROVE --> PUSHMOD
+    end
+
+    subgraph EXTERNAL["Optional services"]
+        direction TB
+        LLM["Groq or Gemini"]
+        FCM["Firebase Cloud Messaging"]
+    end
+
+    WEBVIEW <-- "HTTPS (HTTP in debug)<br/>+ change notices" --> API
+    WEBUI <-- "HTTPS<br/>+ change notices" --> API
+    NATIVE -- "sign-in, profile" --> API
+    ASSIST -- "goal text, tool results" --> LLM
+    PUSHMOD -- "approved invitation" --> FCM
+    FCM -. "push" .-> HW
+```
+
+The same web UI files are served to the WebView and to the browser. Inside the app, the web UI
+detects the bridge and hands sign-in, profile, theme, voice, QR and biometric approval to native code.
+
+## Database relationships
+
+```mermaid
+erDiagram
+    USERS ||--o{ AVAILABILITY : "is free at"
+    USERS ||--o{ SESSIONS : "signed in as"
+    USERS ||--o{ PROJECTS : captains
+    USERS ||--o{ DEVICES : "registers for push"
+    USERS ||--o{ NOTIFICATIONS : "has in inbox"
+    USERS ||--o{ ASSISTANT_RUNS : asks
+    PROJECTS ||--|{ PROJECT_ROLES : "has role slots"
+    USERS |o--o{ PROJECT_ROLES : fills
+    PROJECTS ||--o{ INVITATIONS : "recruits with"
+    PROJECT_ROLES ||--o{ INVITATIONS : "is offered in"
+    USERS ||--o{ INVITATIONS : "sends or receives"
+    INVITATIONS ||--o{ NOTIFICATIONS : triggers
+    PROJECTS ||--o{ ASSISTANT_RUNS : "is about"
+
+    USERS {
+        int id PK
+        string email UK
+        string password_hash
+        string name
+        json skills
+        json preferred_roles
+        string experience
+        bool is_demo
+    }
+    AVAILABILITY {
+        int id PK
+        int user_id FK
+        int day "0 Monday to 6 Sunday"
+        int start_min "minutes since midnight IST"
+        int end_min
+    }
+    SESSIONS {
+        string token_hash PK
+        int user_id FK
+    }
+    PROJECTS {
+        int id PK
+        string name
+        string goal
+        int captain_id FK
+        string join_code UK
+        int work_day
+        int work_start
+        int work_end
+        bool is_demo
+    }
+    PROJECT_ROLES {
+        int id PK
+        int project_id FK
+        string name
+        json required_skills
+        int filled_by FK "null means open role"
+        string filled_via "captain, invitation or join_code"
+    }
+    INVITATIONS {
+        int id PK
+        int project_id FK
+        int role_id FK
+        int from_user FK
+        int to_user FK
+        string message
+        string status "draft, sent, accepted, declined, cancelled, expired"
+        json evidence "the match facts shown to the captain"
+        string idempotency_key
+    }
+    NOTIFICATIONS {
+        int id PK
+        int user_id FK
+        int invitation_id FK
+        string kind
+        string channel "inbox, or push once FCM accepted it"
+        bool is_read
+    }
+    DEVICES {
+        int id PK
+        int user_id FK
+        string token UK "FCM registration token"
+    }
+    ASSISTANT_RUNS {
+        int id PK
+        string conversation_id
+        int user_id FK
+        int project_id FK
+        json interpretation
+        json result
+    }
+```
+
+Three constraints carry the important guarantees:
+
+| Constraint | Guarantee |
+|---|---|
+| Unique `(project_id, filled_by)` on filled role slots | A student holds at most one role per team. |
+| Unique `(role_id, to_user)` on live invitations | No duplicate draft or sent invitation for the same person and role. |
+| Unique `(user_id, kind, invitation_id)` on notifications | The same event can never land in an inbox twice. |
+
+The roster is not a separate table: it is the role slots that have `filled_by` set. Open roles,
+team size and dashboard counts are all derived from those rows.
+
+## Sequence: match → draft → approve → accept
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Captain
+    participant App as Android app / web UI
+    participant API as Backend API
+    participant AI as Assistant (demo parser or LLM)
+    participant M as matching.py
+    participant DB as SQLite
+    actor Student as Recipient
+
+    Captain->>App: Types or speaks a goal
+    App->>API: POST /api/assistant/message
+    API->>AI: Goal + project context
+    AI->>M: Tool call: find_team_matches(roles, day, hours)
+    M->>DB: Read roster, profiles, availability
+    M-->>AI: Candidates, evidence, partial overlaps, gaps
+    AI-->>API: Explanation text
+    API-->>App: Interpretation + proposal or near-miss view
+    Note over Captain,App: Captain can correct roles, day or hours and rerun
+
+    Captain->>App: Ticks candidates, taps Draft invitations
+    App->>API: POST /api/assistant/draft
+    API->>M: Recheck each candidate is a full match
+    API->>DB: Insert invitation with status = draft
+    API-->>App: Drafts created, sent: 0
+    Note over DB,Student: Nothing exists for the recipient yet.<br/>No inbox item, no notification.
+
+    Captain->>App: Edits the draft, taps Approve & send
+    App->>Captain: Biometric prompt (Android) or confirm step (web)
+    Captain-->>App: Confirms
+    App->>API: POST /api/invitations/{id}/approve + Idempotency-Key
+    API->>DB: Check caller is the captain
+    API->>DB: UPDATE status = sent WHERE status = draft
+    alt first approval
+        API->>DB: Insert inbox notification
+        API-->>App: newly_sent = true
+        API--)Student: Live update, and push if Firebase is configured
+    else repeated tap or retry
+        API-->>App: already_sent = true, nothing more is sent
+    end
+
+    Student->>App: Opens invitation, taps Accept and join
+    App->>API: POST /api/invitations/{id}/accept
+    API->>DB: BEGIN IMMEDIATE
+    API->>DB: UPDATE role SET filled_by WHERE filled_by IS NULL
+    alt role still open
+        API->>DB: status = accepted, notify captain
+        API-->>App: Joined
+        API--)Captain: Dashboard updates live
+    else role was just filled
+        API->>DB: status = expired
+        API-->>App: 409 That role was just filled
+    end
+```
+
+## Design rules
+
+- **Eligibility is computed by `matching.py` only.** The AI interprets a goal, calls tools, explains
+  their results and drafts messages. It never decides who is eligible and never produces headcounts.
+- **Sending is not an AI tool.** The assistant has exactly two tools. Only
+  `POST /api/invitations/{id}/approve`, called by the signed-in captain, sends.
+- **Approve is idempotent.** The state change is a conditional update, so a double tap, a retry or
+  three simultaneous requests produce one sent invitation and one notification.
+- **Filling a role is a conditional update inside `BEGIN IMMEDIATE`.** Two students racing for the
+  last role get exactly one success and one `409`.
+- **Live sync carries no data.** The WebSocket only says "something changed"; clients re-fetch
+  through the authorised API. A lost message cannot make a screen wrong, and polling covers a dropped socket.
+- **Times** are stored as day of week plus minutes since midnight, India Standard Time, and
+  formatted in one place.
+- **Demo rows are flagged `is_demo`.** The reset deletes and re-creates only those rows.
+
+## Security
+
+| Area | What the prototype does |
+|---|---|
+| Passwords | PBKDF2-SHA256 with a per-user salt. |
+| Sessions | Random bearer tokens; only a SHA-256 hash is stored on the server. |
+| Authorisation | Every write checks the caller: captain for drafts, approval and dashboard; recipient for accept and decline. Recipients cannot see drafts at all. |
+| Session on the phone | Encrypted with an AES key held in the Android Keystore. Not included in backups. |
+| WebView | Navigation and every sub-request are limited to the backend's origin. No file or content access. Other links open in the phone's browser. |
+| Native bridge | Twelve named methods. Each one checks that the page is the backend's own and that the app is unlocked. |
+| Secrets | Model keys and the Firebase service account are read on the server from `.env`. They are never sent to JavaScript and never committed. |
+| Transport | Release builds are HTTPS only. Plain HTTP is allowed in debug builds for local development. |
+| Offline cache | Encrypted with the Keystore key, deleted on sign-out. |
+
+Known limits of the prototype: no rate limiting or account lockout, no email verification, session
+tokens do not expire, and the WebSocket notice goes to every connected client (it contains no data).
+
+## What would change for a larger deployment
+
+| Today | For many colleges or thousands of users |
+|---|---|
+| SQLite file, one server process | PostgreSQL; several API processes behind a load balancer |
+| In-process WebSocket list | A shared pub/sub (for example Redis) so every process can notify every client, with per-team channels |
+| Matching reads all profiles per request | Index students by skill and day; match within a campus or event |
+| Exhaustive assignment search (fine for a handful of roles) | A bipartite matching algorithm |
+| Push sent from a request background task | A job queue with retries |
+| Demo sessions that never expire | Expiring and refreshable sessions, rate limits, email verification |
+| Debug APK, HTTP on a LAN | Signed release build, HTTPS backend, certificate from a public authority |

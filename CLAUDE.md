@@ -25,9 +25,12 @@ backend/
     push.py         FCM HTTP v1 delivery + device tokens (only active with FIREBASE_CREDENTIALS)
   tests/            pytest: matching unit tests, API tests, Phase 3 tests (QR, live sync, push)
   scripts/verify_phase1.py   checks against a RUNNING server
+  scripts/browser_checks/    headless-Edge checks of the real web UI
 web/                index.html, styles.css, app.js (vanilla, no build step)
 android/            Kotlin shell + WebView (Phase 2)
-docs/               spec, diagrams
+docs/               SPEC.d, ARCHITECTURE.md (Mermaid diagrams), VERIFICATION.md, PRESENTATION.md
+scripts/            check-all.ps1
+README.md           setup, networking, demo accounts, 7-step walkthrough
 ```
 
 ## Run commands (Windows PowerShell, from repo root)
@@ -40,11 +43,11 @@ backend\.venv\Scripts\python -m pip install -r backend\requirements.txt
 # run backend + web UI  ->  http://localhost:8000
 backend\.venv\Scripts\python -m uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8000 --reload
 
-# tests
-backend\.venv\Scripts\python -m pytest backend\tests -q
+# every automated check (pytest + live API + 4 browser suites); needs the backend running
+.\scripts\check-all.ps1
 
-# live checks against the running server (resets DEMO rows first)
-backend\.venv\Scripts\python backend\scripts\verify_phase1.py http://localhost:8000
+# tests only
+backend\.venv\Scripts\python -m pytest backend\tests -q
 ```
 
 ## Android (Phase 2)
@@ -135,6 +138,13 @@ Reset demo data: `POST /api/demo/reset` (or the button on the sign-in screen).
   filled, then profile evidence + shared hours.
 - Demo rows carry `is_demo=1`; the reset touches only those rows.
 - Secrets live only in `.env` (git-ignored). Never put keys in `web/` or the Android source.
+
+## Docs to keep in step with the code
+
+- Update `docs/VERIFICATION.md` counts and its "not verified" lists whenever checks change; keep the
+  README walkthrough and `docs/ARCHITECTURE.md` matching the app.
+- Never write "tested" for something that only compiled or only ran against a stand-in. VERIFICATION.md
+  separates: automated, emulator (hand-driven), compiles only, needs a phone, needs credentials.
 
 ## Workflow
 

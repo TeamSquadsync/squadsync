@@ -246,3 +246,46 @@ def test_only_the_captain_can_use_captain_tools(client):
     assert client.post("/api/assistant/draft", headers=kabir,
                        json={"project_id": project["id"], "selections": []}).status_code == 403
     assert client.get("/api/projects").status_code == 401
+
+
+def test_decline_leaves_the_role_open_and_tells_the_captain(client):
+    aarav, ananya = login(client, "aarav"), login(client, "ananya")
+    project = finpulse(client, aarav)
+    sun = ask(client, aarav, project["id"], "frontend developer and pitch lead on Sunday 2 to 6 PM")
+    draft = draft_for(client, aarav, project, sun, "Frontend developer")
+    client.post(f"/api/invitations/{draft['id']}/approve", headers=aarav, json={"confirm": True})
+
+    assert client.post(f"/api/invitations/{draft['id']}/decline", headers=aarav).status_code == 404   # not the recipient
+    done = client.post(f"/api/invitations/{draft['id']}/decline", headers=ananya)
+    assert done.status_code == 200 and done.json()["invitation"]["status"] == "declined"
+    assert client.post(f"/api/invitations/{draft['id']}/accept", headers=ananya).status_code == 409
+
+    dash = client.get(f"/api/projects/{project['id']}/dashboard", headers=aarav).json()
+    assert dash["counts"]["open_roles"] == 2 and dash["counts"]["pending_invitations"] == 0
+    assert client.get("/api/notifications", headers=aarav).json()["items"][0]["kind"] == "invitation_declined"
+    # The captain can invite the same person again after a decline.
+    assert draft_for(client, aarav, project, sun, "Frontend developer")["id"] != draft["id"]
+
+
+def test_captain_edits_project_and_open_roles_follow(client):
+    aarav, kabir = login(client, "aarav"), login(client, "kabir")
+    project = finpulse(client, aarav)
+    roles = [{"id": r["id"], "name": r["name"], "required_skills": r["required_skills"]}
+             for r in project["roles"] if r["filled_by"] != project["captain_id"]]
+    pitch_id = next(r["id"] for r in roles if r["name"] == "Pitch lead")
+    body = {"name": "FinPulse", "goal": "New goal", "category": "Fintech",
+            "window": {"day": 6, "start": 600, "end": 780},
+            "roles": [r for r in roles if r["id"] != pitch_id] + [{"name": "UI/UX designer", "required_skills": ["Figma"]}]}
+
+    assert client.put(f"/api/projects/{project['id']}", headers=kabir, json=body).status_code == 403
+    saved = client.put(f"/api/projects/{project['id']}", headers=aarav, json=body).json()
+    assert saved["goal"] == "New goal" and saved["window"]["label"] == "Sunday 10 AM–1 PM"
+    assert sorted(r["name"] for r in saved["open_roles"]) == ["Frontend developer", "UI/UX designer"]
+    # The captain's own filled slot is never removed by an edit, and the roster is unchanged.
+    assert [(m["name"], m["role"]) for m in saved["roster"]] == [("Aarav Mehta", "Backend developer")]
+    # Matching immediately uses the new roles and hours: Sara and Zoya are free Sunday 10 AM-1 PM.
+    plain = client.get(f"/api/projects/{project['id']}/matches", headers=aarav).json()
+    designer = next(r for r in plain["roles"] if r["role_name"] == "UI/UX designer")
+    assert designer["recommended"]["name"] in ("Sara Thomas", "Zoya Khan")
+    bad = {**body, "window": {"day": 6, "start": 800, "end": 700}}
+    assert client.put(f"/api/projects/{project['id']}", headers=aarav, json=bad).status_code == 422
