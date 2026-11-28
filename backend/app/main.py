@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from . import assistant, invitations, meetings, push, repo, seed, tasks
 from .config import WEB_DIR, settings
-from .db import connect, get_db, init_db, now, tx
+from .db import connect, database_name, get_db, init_db, integrity_errors, now, tx
 from .events import live
 from .matching import DAYS, RULE_TEXT, Role, evaluate, find_matches
 from .security import (bearer_token, create_session, current_user, delete_session, hash_password,
@@ -200,7 +200,7 @@ class MeetingLinkBody(BaseModel):
 
 
 class DeviceBody(BaseModel):
-    token: str = Field(min_length=20, max_length=4096)
+    token: str = Field(min_length=20, max_length=512)
     platform: str = Field(default="android", max_length=20)
 
 
@@ -228,13 +228,13 @@ def _check_slot(slot: Slot) -> None:
 
 @app.get("/api/health")
 def health():
-    return {"ok": True}
+    return {"ok": True, "database": database_name()}
 
 
 @app.get("/api/meta")
 def meta():
     return {
-        "rule": RULE_TEXT, "days": DAYS, "timezone": "IST",
+        "rule": RULE_TEXT, "days": DAYS, "timezone": "IST", "database": database_name(),
         "assistant": assistant.mode_info(),
         "role_catalog": [{"name": c["name"], "required_skills": c["skills"]} for c in assistant.ROLE_CATALOG],
         "demo": {"enabled": settings.demo_enabled,
@@ -257,7 +257,7 @@ def register(body: RegisterBody, conn: sqlite3.Connection = Depends(get_db)):
     try:
         cur = conn.execute("INSERT INTO users(email, password_hash, name, created_at, updated_at) VALUES (?,?,?,?,?)",
                            (body.email.strip(), hash_password(body.password), body.name.strip(), now(), now()))
-    except sqlite3.IntegrityError:
+    except integrity_errors():
         raise HTTPException(409, "An account with that email already exists")
     user = conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
     return {"token": create_session(conn, user["id"]), "user": repo.user_public(conn, user, True)}

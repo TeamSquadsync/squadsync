@@ -12,7 +12,8 @@ backend/
   app/
     main.py         FastAPI routes + serves web/ at /
     config.py       env settings (.env at repo root)
-    db.py           SQLite schema, connection, tx() helper
+    db.py           picks the database, SQLite schema, connection, tx() helper
+    db_mysql.py     MySQL schema + adapter (same execute/fetch interface, SQL translation, pool, lock)
     security.py     password hashing, bearer sessions
     matching.py     PURE deterministic matching + time formatting (no DB, no AI)
     repo.py         DB read helpers (users, projects, rosters)
@@ -141,6 +142,19 @@ Reset demo data: `POST /api/demo/reset` (or the button on the sign-in screen).
   filled, then profile evidence + shared hours.
 - Demo rows carry `is_demo=1`; the reset touches only those rows.
 - Secrets live only in `.env` (git-ignored). Never put keys in `web/` or the Android source.
+
+## Database: MySQL or SQLite (rules to keep)
+
+- `DATABASE_URL=mysql://...` -> MySQL; empty -> SQLite file. Tests default to SQLite; set
+  `SQUADSYNC_TEST_DATABASE_URL` to run them on MySQL (it DROPS every table before each test).
+- Write every query ONCE, in sqlite3 style (`?` placeholders, `INSERT OR IGNORE`, rows read by name).
+  `db_mysql.to_mysql` translates. Do not use `ON CONFLICT`, `RETURNING`, row index access (`row[0]`),
+  `%` inside SQL text, or double-quoted SQL strings: they do not survive both databases.
+- A schema change goes in BOTH `db.SCHEMA` (SQLite, plus `_migrate` for existing files) and
+  `db_mysql.SCHEMA`. MySQL has no partial unique indexes: use a unique key with a nullable column.
+- Catch `integrity_errors()` from `db.py`, never `sqlite3.IntegrityError` directly.
+- All multi-step writes go through `tx()`, which allows one writer at a time on both databases.
+- `SUM()` is a Decimal in MySQL; the adapter converts it. Keep new aggregates going through `conn.execute`.
 
 ## Tasks, stars and meetings (rules to keep)
 

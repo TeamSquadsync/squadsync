@@ -144,6 +144,8 @@ def mark_pushed(conn: sqlite3.Connection, notification_id: int) -> None:
 
 def register_device(conn: sqlite3.Connection, user_id: int, token: str, platform: str) -> None:
     # A phone belongs to whoever signed in on it last.
-    conn.execute("INSERT INTO devices(user_id, token, platform, created_at, updated_at) VALUES (?,?,?,?,?) "
-                 "ON CONFLICT(token) DO UPDATE SET user_id = excluded.user_id, updated_at = excluded.updated_at",
-                 (user_id, token, platform, now(), now()))
+    moved = conn.execute("UPDATE devices SET user_id = ?, updated_at = ? WHERE token = ?",
+                         (user_id, now(), token)).rowcount
+    if not moved:
+        conn.execute("INSERT OR IGNORE INTO devices(user_id, token, platform, created_at, updated_at) "
+                     "VALUES (?,?,?,?,?)", (user_id, token, platform, now(), now()))

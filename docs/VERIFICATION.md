@@ -147,6 +147,22 @@ The backend is deployed on Render at <https://squadsync-p4n4.onrender.com>. Agai
 Not configured on the deployed server: Firebase push (no secret file uploaded), so invitations arrive
 as inbox updates there.
 
+## 🗄️ Checked on MySQL
+
+Run against a real MySQL 8.4.6 server on the development laptop.
+
+| Check | Result |
+|---|---|
+| All 42 backend tests with `SQUADSYNC_TEST_DATABASE_URL` pointing at MySQL | 42 of 42 |
+| The app started on MySQL (`/api/health` reports `"database":"mysql"`), then every live and browser suite | 12, 22, 9, 14, 6 and 19: all pass |
+| Two students racing for the last role, and duplicate approval (the concurrency cases) | Pass on MySQL |
+| Data survives a server restart | An account created before the restart signed in afterwards; demo data was not duplicated |
+| `copy_sqlite_to_mysql.py` | 63 rows copied, every table's row count matched, a copied account signed in, new rows continued from the right ids; refuses a non-empty target without `--replace` |
+| Encrypted connection | Verified against the server's own CA; a wrong CA was refused |
+
+Not checked: a hosted MySQL service, and MySQL-compatible databases that are not MySQL itself.
+The deployed app keeps using SQLite until a `DATABASE_URL` is added in Render.
+
 ## 🟡 Compiles only
 
 | Item | State |

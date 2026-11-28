@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 
@@ -15,6 +16,12 @@ def client(tmp_path):
 
     from app.main import app
     settings.db_path = str(tmp_path / "test.db")
+    # Tests use a throwaway SQLite file by default. To run the same tests against MySQL, point
+    # SQUADSYNC_TEST_DATABASE_URL at an EMPTY test database: every table in it is dropped before each test.
+    settings.database_url = os.environ.get("SQUADSYNC_TEST_DATABASE_URL", "")
+    if settings.database_url:
+        from app import db_mysql
+        db_mysql.drop_everything()
     settings.demo_enabled = True
     settings.gemini_api_key = ""
     settings.groq_api_key = ""               # tests run the key-free demo assistant unless they say otherwise

@@ -1,4 +1,6 @@
-"""SQLite access. One short-lived connection per request; explicit transactions via tx()."""
+"""Database access. SQLite by default (a single file, nothing to install); MySQL when DATABASE_URL
+starts with mysql:// (see db_mysql.py). One connection per request; explicit transactions via tx().
+The schema below is the SQLite one. The MySQL version of the same tables is in db_mysql.py."""
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -178,7 +180,28 @@ def now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def connect() -> sqlite3.Connection:
+def using_mysql() -> bool:
+    return settings.database_url.startswith("mysql")
+
+
+def database_name() -> str:
+    return "mysql" if using_mysql() else "sqlite"
+
+
+def integrity_errors() -> tuple:
+    """The "that would break a unique rule" errors of whichever database is in use."""
+    if using_mysql():
+        from . import db_mysql
+        return (sqlite3.IntegrityError, db_mysql.IntegrityError)
+    return (sqlite3.IntegrityError,)
+
+
+def connect():
+    """A connection to the configured database. Both kinds offer the same few methods the app uses:
+    execute(sql, params) -> fetchone / fetchall / iteration / rowcount / lastrowid, executemany, close."""
+    if using_mysql():
+        from . import db_mysql
+        return db_mysql.connect()
     Path(settings.db_path).parent.mkdir(parents=True, exist_ok=True)
     # isolation_level=None: autocommit; we open transactions ourselves with tx().
     conn = sqlite3.connect(settings.db_path, timeout=10, isolation_level=None, check_same_thread=False)
@@ -189,6 +212,10 @@ def connect() -> sqlite3.Connection:
 
 
 def init_db() -> None:
+    if using_mysql():
+        from . import db_mysql
+        db_mysql.init_db()
+        return
     conn = connect()
     try:
         conn.execute("PRAGMA journal_mode = WAL")
@@ -199,7 +226,7 @@ def init_db() -> None:
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
-    """Bring a database made by an older version up to date. Safe to run on every start."""
+    """Bring a SQLite database made by an older version up to date. Safe to run on every start."""
     have = {row["name"] for row in conn.execute("PRAGMA table_info(notifications)")}
     for name, definition in (("meeting_id", "INTEGER REFERENCES meetings(id) ON DELETE CASCADE"),
                              ("route", "TEXT"),
@@ -212,9 +239,22 @@ def _migrate(conn: sqlite3.Connection) -> None:
 
 
 @contextmanager
-def tx(conn: sqlite3.Connection):
-    """Write transaction. BEGIN IMMEDIATE takes the write lock up front, so two
-    requests that both want the last open role are serialised, not interleaved."""
+def tx(conn):
+    """Write transaction: everything inside happens completely or not at all, and only one write
+    transaction runs at a time. That is what makes "two students want the last role" safe: the
+    second one waits, then sees the role already taken.
+    SQLite: BEGIN IMMEDIATE takes the write lock up front. MySQL: see db_mysql.begin()."""
+    if using_mysql():
+        from . import db_mysql
+        db_mysql.begin(conn)
+        try:
+            yield conn
+        except BaseException:
+            db_mysql.end(conn, commit=False)
+            raise
+        else:
+            db_mysql.end(conn, commit=True)
+        return
     conn.execute("BEGIN IMMEDIATE")
     try:
         yield conn

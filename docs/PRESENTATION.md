@@ -95,9 +95,10 @@ Show the sequence diagram in `docs/ARCHITECTURE.md`.
 
 **Scalability (what the prototype is, and what would change)**
 
-- Today: one server process, a SQLite file, an in-memory list of live connections. Right for one event.
-- For many colleges: PostgreSQL, several API processes, a shared pub/sub for live updates, a job queue
-  for push, and matching scoped by campus with an index on skills.
+- Today: one server process, a MySQL database (SQLite for local runs), an in-memory list of live
+  connections. Right for one event.
+- For many colleges: several API processes, row-level locking in place of one writer at a time, a
+  shared pub/sub for live updates, a job queue for push, and matching scoped by campus.
 - The assignment search is exhaustive, which is fine for a handful of roles; larger teams need a
   proper matching algorithm.
 

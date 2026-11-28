@@ -17,6 +17,9 @@ services:
         value: openai/gpt-oss-120b
       - key: GROQ_API_KEY
         sync: false            # Render asks for the value; it is not stored in the repo
+      # MySQL: add DATABASE_URL yourself in Render's dashboard (Environment), see docs/DEPLOY.md.
+      # It is deliberately not listed here, so a blueprint sync never touches or asks for it.
+      # Without it the service uses a SQLite file on its own disk, which Render wipes on every restart.
       # Optional push: upload the Firebase key as a Secret File named firebase.json (see docs/DEPLOY.md).
       # If the file is not there, push is simply off and the inbox still works.
       - key: FIREBASE_CREDENTIALS

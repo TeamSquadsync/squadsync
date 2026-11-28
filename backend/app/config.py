@@ -25,6 +25,8 @@ _load_dotenv(REPO_DIR / ".env")
 class Settings:
     def __init__(self) -> None:
         self.db_path = os.environ.get("SQUADSYNC_DB") or str(BACKEND_DIR / "data" / "squadsync.db")
+        # mysql://user:password@host:3306/database?ssl=true  -> use MySQL. Empty -> the SQLite file above.
+        self.database_url = os.environ.get("DATABASE_URL", "").strip()
         self.demo_enabled = os.environ.get("SQUADSYNC_DEMO", "1") == "1"
         self.gemini_api_key = os.environ.get("GEMINI_API_KEY", "").strip()
         self.gemini_model = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-2.5-flash"

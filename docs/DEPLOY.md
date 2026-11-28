@@ -21,16 +21,35 @@ The backend and the web UI are one service, so one deployment gives you both.
 Name it `firebase.json` and paste the contents of your Firebase service-account file. Save; Render
 redeploys. Without this file push is off and the in-app inbox still works.
 
+### Keep data between restarts: connect a MySQL database
+
+Render's free disk is wiped on every restart, so accounts disappear. Pointing the service at a
+MySQL database fixes that.
+
+1. Create a hosted MySQL 8 database with any provider that offers one, and copy its connection
+   details. Make sure it accepts connections from the internet.
+2. In Render, open the **squadsync** service → **Environment** → **Add Environment Variable**:
+   - Key: `DATABASE_URL`
+   - Value: `mysql://USER:PASSWORD@HOST:PORT/DATABASE?ssl=true`
+3. If the provider gives you a CA certificate file (`ca.pem`): add it under **Secret Files** with the
+   name `ca.pem`, and end the URL with `?ssl_ca=/etc/secrets/ca.pem` in place of `?ssl=true`.
+4. Save. Render restarts the service, which creates the tables and the demo data.
+5. Open `https://YOUR-ADDRESS.onrender.com/api/health`. It should say `"database":"mysql"`.
+
+If a password contains characters such as `@`, `:` or `/`, they must be percent-encoded in the URL
+(`@` becomes `%40`). Never paste the URL into chat or commit it: it contains the password.
+
+After this, "Reset demo data" still restores the fictional accounts, and everything people create
+stays until you delete it.
+
 ### What to expect from the free plan
 
 | Behaviour | What it means for you |
 |---|---|
 | The service sleeps after about 15 minutes with no visitors | The next visit takes up to a minute to wake it. **Open the site a couple of minutes before your demo.** |
-| The disk is wiped on every restart or wake-up | The database goes back to the fictional demo data and everyone is signed out. Fine for a demo; not for real accounts. |
+| The disk is wiped on every restart or wake-up | **Without `DATABASE_URL`:** the database goes back to the fictional demo data and everyone is signed out. **With MySQL connected:** nothing is lost. |
 | One small server | Plenty for a hackathon demo. |
 
-To keep real accounts between restarts you need a paid plan with a persistent disk (set
-`SQUADSYNC_DB` to a path on that disk), or a move to a hosted database.
 
 ### Updating the deployment
 

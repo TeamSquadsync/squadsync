@@ -10,7 +10,8 @@ explains why, drafts invitations, and sends nothing until the captain approves.
   scanning, notifications, offline cache. It shows the shared web UI inside a locked-down WebView.
 - **Web UI** (HTML, CSS, vanilla JavaScript, no build step): feed, filters, project pages, forms,
   dashboard, assistant, invitations, inbox. The same files run in a desktop browser.
-- **Backend** (Python, FastAPI, SQLite): one database for both clients. A change made on one client
+- **Backend** (Python, FastAPI, MySQL): one database for both clients. SQLite is the zero-setup
+  fallback for local runs and tests. A change made on one client
   shows up on the other.
 
 Once a team exists, two more features keep it working:
@@ -201,7 +202,8 @@ Nothing here is required to run the demo. Secrets live only in git-ignored files
 | `GROQ_MODEL`, `GEMINI_MODEL` | defaults `openai/gpt-oss-120b`, `gemini-2.5-flash` | another model that supports tool calling |
 | `FIREBASE_CREDENTIALS` | No remote push. The in-app inbox still works. | Path to a Firebase service-account JSON kept **outside** the repo. |
 | `SQUADSYNC_DEMO` | — | `1` (default) seeds demo data and enables the demo reset. `0` for a non-demo deployment. |
-| `SQUADSYNC_DB` | `backend\data\squadsync.db` | another SQLite file |
+| `DATABASE_URL` | The app uses a SQLite file (below). Nothing to install. | `mysql://user:password@host:3306/name?ssl=true` makes the app use **MySQL**. Tables are created on first start. |
+| `SQUADSYNC_DB` | `backend\data\squadsync.db` | another SQLite file (only used when `DATABASE_URL` is empty) |
 
 The web UI always shows which assistant mode is active. If the live provider fails, the error is
 shown and demo mode is offered as an explicit choice.
@@ -213,6 +215,20 @@ shown and demo mode is offered as an explicit choice.
 | `sdk.dir` | Android SDK location |
 | `squadsync.backendUrl` | Backend for debug builds (default `http://10.0.2.2:8000`) |
 | `squadsync.firebase.projectId`, `.appId`, `.apiKey`, `.senderId` | Push. Copy from Firebase's `google-services.json`; the comments in `android\gradle.properties` say which field is which. Leave out to build without push. |
+
+**Using MySQL**
+
+1. Create a MySQL 8 database (a hosted one, or MySQL installed on your machine) and note its host,
+   port, user, password and database name.
+2. Put `DATABASE_URL=mysql://user:password@host:3306/name?ssl=true` in `.env`. If the host gives you
+   a `ca.pem` file, use `?ssl_ca=C:/path/to/ca.pem` in place of `?ssl=true`.
+3. Start the backend. It creates the 11 tables and the demo data. `http://localhost:8000/api/health`
+   then reports `"database": "mysql"`.
+4. To bring existing accounts and projects across from the SQLite file:
+   `backend\.venv\Scripts\python backend\scripts\copy_sqlite_to_mysql.py`
+
+The same code runs on both databases. Every query is written once; `backend/app/db_mysql.py` holds
+the MySQL table definitions and adapts the few places where the two differ.
 
 **Turning on remote push**
 
@@ -368,4 +384,5 @@ scripts/            check-all.ps1
 | No push notification | Push needs Firebase on both server and app (section 5), notifications allowed for the app, and the phone signed in once after setup. The inbox works regardless. |
 | Assistant says *The live assistant failed* | Wrong key, no internet, or the free tier's rate limit (Groq: about three requests a minute). Wait a few seconds and retry, or use the offered demo mode. Changing the day with the on-screen controls never calls the model. |
 | Signed out after a reset | Expected: resetting demo data ends demo sessions. Sign in again. |
+| `Can't connect to MySQL server` on start | Wrong host, port or password in `DATABASE_URL`, the database does not exist yet, or the host requires `?ssl=true` / `?ssl_ca=...`. |
 | Port 8000 already in use | Another copy of the backend is running. Stop it, or use `--port 8001` and that port in the app's server address. |

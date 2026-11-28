@@ -37,7 +37,7 @@ flowchart LR
         MATCH["matching.py<br/>deterministic rules"]
         APPROVE["Approval gate<br/>captain only, idempotent"]
         PUSHMOD["push.py"]
-        DB[("SQLite")]
+        DB[("MySQL<br/>(SQLite for local runs)")]
         API --> ASSIST
         API --> APPROVE
         ASSIST --> MATCH
@@ -255,6 +255,22 @@ sequenceDiagram
     end
 ```
 
+## One codebase, two databases
+
+The app runs on **MySQL** when `DATABASE_URL` is set, and on a **SQLite** file otherwise (local runs
+and the test suite, where nothing has to be installed). Queries are written once. `db_mysql.py`
+gives MySQL the same small interface the code already used and handles the differences:
+
+| SQLite | MySQL | Why |
+|---|---|---|
+| `?` placeholders, `INSERT OR IGNORE` | `%s`, `INSERT IGNORE` | Translated automatically for every statement. |
+| "Unique only where…" indexes | A unique key that includes a nullable column | MySQL has no partial indexes, but lets NULLs repeat. For invitations a generated column `live` is 1 for draft/sent and NULL otherwise. |
+| `BEGIN IMMEDIATE` (one writer at a time) | A named lock (`GET_LOCK`) around each write transaction | Keeps the "is the role still free?" checks exactly as safe as before. |
+| `COLLATE NOCASE` on email and join code | MySQL's default case-insensitive collation | Same behaviour. |
+| A new connection per request | A small pool of reused connections | Connecting to a remote database is slow. |
+
+Both run the same 42 backend tests and the same live and browser suites.
+
 ## Design rules
 
 - **Eligibility is computed by `matching.py` only.** The AI interprets a goal, calls tools, explains
@@ -263,7 +279,8 @@ sequenceDiagram
   `POST /api/invitations/{id}/approve`, called by the signed-in captain, sends.
 - **Approve is idempotent.** The state change is a conditional update, so a double tap, a retry or
   three simultaneous requests produce one sent invitation and one notification.
-- **Filling a role is a conditional update inside `BEGIN IMMEDIATE`.** Two students racing for the
+- **Filling a role is a conditional update inside a single-writer transaction** (`BEGIN IMMEDIATE` on
+  SQLite, a named lock on MySQL). Two students racing for the
   last role get exactly one success and one `409`.
 - **Stars are awarded once, by the captain, for finished work.** Approval is a conditional update from
   `submitted` to `approved`; a repeat changes nothing, and a captain's own task earns no stars.
@@ -297,7 +314,7 @@ tokens do not expire, and the WebSocket notice goes to every connected client (i
 
 | Today | For many colleges or thousands of users |
 |---|---|
-| SQLite file, one server process | PostgreSQL; several API processes behind a load balancer |
+| MySQL with one writer at a time (a named lock), one server process | Row-level locks on the project being changed; several API processes behind a load balancer |
 | In-process WebSocket list | A shared pub/sub (for example Redis) so every process can notify every client, with per-team channels |
 | Matching reads all profiles per request | Index students by skill and day; match within a campus or event |
 | Exhaustive assignment search (fine for a handful of roles) | A bipartite matching algorithm |

@@ -1,6 +1,7 @@
 fastapi>=0.115
 uvicorn[standard]>=0.30
 httpx>=0.27
+pymysql>=1.1        # MySQL driver (pure Python); only used when DATABASE_URL is mysql://
 segno>=1.6          # QR codes for team join (pure Python)
 cryptography>=42    # signs the Firebase service-account token; only used when FIREBASE_CREDENTIALS is set
 pytest>=8.0
