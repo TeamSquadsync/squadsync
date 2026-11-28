@@ -1,0 +1,41 @@
+# Secrets and local config — never commit
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+google-services.json
+firebase-adminsdk*.json
+*service-account*.json
+local.properties
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local databases
+backend/data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/captures/
+android/.idea/
+*.iml
+.kotlin/
+
+# Editors / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+.claude/settings.local.json

@@ -1,0 +1,170 @@
+"""SQLite access. One short-lived connection per request; explicit transactions via tx()."""
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .config import settings
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id              INTEGER PRIMARY KEY,
+    email           TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash   TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    skills          TEXT NOT NULL DEFAULT '[]',      -- JSON list
+    preferred_roles TEXT NOT NULL DEFAULT '[]',      -- JSON list
+    experience      TEXT NOT NULL DEFAULT '',
+    is_demo         INTEGER NOT NULL DEFAULT 0,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+);
+
+-- Weekly availability. day: 0=Monday .. 6=Sunday. Minutes since midnight, IST wall clock.
+CREATE TABLE IF NOT EXISTS availability (
+    id        INTEGER PRIMARY KEY,
+    user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    day       INTEGER NOT NULL CHECK (day BETWEEN 0 AND 6),
+    start_min INTEGER NOT NULL,
+    end_min   INTEGER NOT NULL,
+    CHECK (start_min >= 0 AND end_min <= 1440 AND start_min < end_min)
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS projects (
+    id         INTEGER PRIMARY KEY,
+    name       TEXT NOT NULL,
+    goal       TEXT NOT NULL DEFAULT '',
+    category   TEXT NOT NULL DEFAULT '',
+    captain_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    join_code  TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    work_day   INTEGER NOT NULL CHECK (work_day BETWEEN 0 AND 6),
+    work_start INTEGER NOT NULL,
+    work_end   INTEGER NOT NULL,
+    is_demo    INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK (work_start >= 0 AND work_end <= 1440 AND work_start < work_end)
+);
+
+-- One row per role slot. The roster is the set of rows with filled_by set
+-- (the captain fills their own slot). Open roles are the rows with filled_by NULL.
+CREATE TABLE IF NOT EXISTS project_roles (
+    id              INTEGER PRIMARY KEY,
+    project_id      INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name            TEXT NOT NULL,
+    required_skills TEXT NOT NULL DEFAULT '[]',     -- JSON list
+    filled_by       INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    filled_at       TEXT,
+    filled_via      TEXT,                           -- captain | invitation | join_code
+    position        INTEGER NOT NULL DEFAULT 0
+);
+-- A student holds at most one slot per project.
+CREATE UNIQUE INDEX IF NOT EXISTS one_slot_per_member
+    ON project_roles(project_id, filled_by) WHERE filled_by IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS invitations (
+    id              INTEGER PRIMARY KEY,
+    project_id      INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    role_id         INTEGER NOT NULL REFERENCES project_roles(id) ON DELETE CASCADE,
+    from_user       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    to_user         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    message         TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'draft'
+                    CHECK (status IN ('draft','sent','accepted','declined','cancelled','expired')),
+    evidence        TEXT NOT NULL DEFAULT '{}',     -- JSON: the match facts shown to the captain
+    work_day        INTEGER NOT NULL,               -- session the invitation is for
+    work_start      INTEGER NOT NULL,
+    work_end        INTEGER NOT NULL,
+    idempotency_key TEXT,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    sent_at         TEXT,
+    responded_at    TEXT
+);
+-- At most one live (draft or sent) invitation per student per role.
+CREATE UNIQUE INDEX IF NOT EXISTS one_live_invitation
+    ON invitations(role_id, to_user) WHERE status IN ('draft','sent');
+
+-- In-app inbox. channel says how it was delivered: 'inbox' (always) or 'push' (verified FCM send).
+CREATE TABLE IF NOT EXISTS notifications (
+    id            INTEGER PRIMARY KEY,
+    user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind          TEXT NOT NULL,
+    title         TEXT NOT NULL,
+    body          TEXT NOT NULL DEFAULT '',
+    invitation_id INTEGER REFERENCES invitations(id) ON DELETE CASCADE,
+    project_id    INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+    channel       TEXT NOT NULL DEFAULT 'inbox',
+    is_read       INTEGER NOT NULL DEFAULT 0,
+    created_at    TEXT NOT NULL
+);
+-- Belt and braces against duplicate sends: one notification of a kind per invitation per user.
+CREATE UNIQUE INDEX IF NOT EXISTS one_notification_per_event
+    ON notifications(user_id, kind, invitation_id) WHERE invitation_id IS NOT NULL;
+
+-- Each assistant turn, so "what changed since last time" comes from stored records.
+CREATE TABLE IF NOT EXISTS assistant_runs (
+    id              INTEGER PRIMARY KEY,
+    conversation_id TEXT NOT NULL,
+    user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    project_id      INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    mode            TEXT NOT NULL,
+    user_text       TEXT NOT NULL,
+    interpretation  TEXT NOT NULL,
+    result          TEXT NOT NULL,
+    created_at      TEXT NOT NULL
+);
+"""
+
+
+def now() -> str:
+    """UTC timestamp for record keeping (the UI shows these in IST)."""
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def connect() -> sqlite3.Connection:
+    Path(settings.db_path).parent.mkdir(parents=True, exist_ok=True)
+    # isolation_level=None: autocommit; we open transactions ourselves with tx().
+    conn = sqlite3.connect(settings.db_path, timeout=10, isolation_level=None, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 10000")
+    return conn
+
+
+def init_db() -> None:
+    conn = connect()
+    try:
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.executescript(SCHEMA)
+    finally:
+        conn.close()
+
+
+@contextmanager
+def tx(conn: sqlite3.Connection):
+    """Write transaction. BEGIN IMMEDIATE takes the write lock up front, so two
+    requests that both want the last open role are serialised, not interleaved."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield conn
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    else:
+        conn.execute("COMMIT")
+
+
+def get_db():
+    """FastAPI dependency."""
+    conn = connect()
+    try:
+        yield conn
+    finally:
+        conn.close()

@@ -1,0 +1,41 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>SquadSync</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header id="topbar" hidden>
+    <a class="brand" href="#/feed">Squad<span>Sync</span></a>
+    <nav id="nav">
+      <a href="#/feed" data-nav="feed">Projects</a>
+      <a href="#/invitations" data-nav="invitations">Invitations</a>
+      <a href="#/inbox" data-nav="inbox">Inbox <span id="unread" class="badge" hidden></span></a>
+      <a href="#/profile" data-nav="profile">Profile</a>
+    </nav>
+    <div class="top-actions">
+      <button class="ghost small" data-act="theme" title="Switch light / dark theme" aria-label="Switch theme">◐</button>
+      <button class="ghost small" data-act="logout">Sign out</button>
+    </div>
+  </header>
+
+  <main id="view" aria-live="polite"></main>
+
+  <dialog id="confirm">
+    <form method="dialog">
+      <h3 id="confirm-title"></h3>
+      <div id="confirm-body"></div>
+      <div class="row end">
+        <button value="no" class="ghost">Cancel</button>
+        <button value="yes" id="confirm-yes" class="primary"></button>
+      </div>
+    </form>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

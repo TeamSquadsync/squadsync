@@ -1,0 +1,89 @@
+# SquadSync
+
+Team Builder + Skill Match with a bounded AI concierge, for a 24-hour hackathon.
+`docs/SPEC.d` is the source of truth (the spec file is named `SPEC.d`, not `SPEC.md`).
+Diagrams/brief: `docs/flow.png`, `docs/requirements.png-1.png`, `docs/requirements.png-2.png`.
+
+## Repo layout
+
+```
+backend/
+  requirements.txt
+  app/
+    main.py         FastAPI routes + serves web/ at /
+    config.py       env settings (.env at repo root)
+    db.py           SQLite schema, connection, tx() helper
+    security.py     password hashing, bearer sessions
+    matching.py     PURE deterministic matching + time formatting (no DB, no AI)
+    repo.py         DB read helpers (users, projects, rosters)
+    invitations.py  draft / approve / accept / decline / join logic
+    assistant.py    interpretation, the two tools, demo mode, result views
+    gemini.py       small REST client for Gemini tool calling (replaceable)
+    seed.py         fictional demo data + demo-only reset
+  tests/            pytest: matching unit tests + API tests
+  scripts/verify_phase1.py   checks against a RUNNING server
+web/                index.html, styles.css, app.js (vanilla, no build step)
+android/            Kotlin shell + WebView (Phase 2)
+docs/               spec, diagrams
+```
+
+## Run commands (Windows PowerShell, from repo root)
+
+```powershell
+# one-time setup
+python -m venv backend\.venv
+backend\.venv\Scripts\python -m pip install -r backend\requirements.txt
+
+# run backend + web UI  ->  http://localhost:8000
+backend\.venv\Scripts\python -m uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8000 --reload
+
+# tests
+backend\.venv\Scripts\python -m pytest backend\tests -q
+
+# live checks against the running server (resets DEMO rows first)
+backend\.venv\Scripts\python backend\scripts\verify_phase1.py http://localhost:8000
+```
+
+Demo accounts: every seeded user has password `demo1234`; captain is `aarav@squadsync.demo`.
+Reset demo data: `POST /api/demo/reset` (or the button on the sign-in screen).
+
+## Team decisions (settle or extend the spec)
+
+1. **Web UI**: vanilla HTML/CSS/JS served by FastAPI, no build step. Ignore the "React" label in the diagram.
+2. **Live sync**: a FastAPI WebSocket pushes roster, invitation and dashboard changes to open clients, with
+   polling as fallback. Correctness must never depend on it.
+3. **Approval gate**: on Android, "Approve & send" asks for biometric confirmation through the native bridge
+   before calling the server. On web it is an authenticated click plus a confirm step. The server stays the
+   authority (auth check + idempotency key).
+4. **Assistant result paths**: all roles covered -> *full proposal* with "why this person" explanations and a
+   2-hour kickoff timeline inside the working window. Otherwise -> *near-miss view*: partial matches with exact
+   overlap hours and % of the window, candidates who dropped out after a change, and uncovered roles with a
+   suggested adjustment.
+5. **Seed data**: fintech project is "FinPulse", join code `FINPULSE-2026`. Kabir = React developer, Saturday
+   2–6 PM only (drops out when the day changes to Sunday). Rohan = partial match, Sunday 3–5 PM (2 h, 50%).
+6. **Android offline cache** also keeps the user's active roster and team join code as an offline "pass".
+
+## Design rules to keep
+
+- Eligibility is computed by `matching.py` only. The AI interprets, calls tools, explains, drafts. Never let
+  the model decide who is eligible or invent headcounts; all figures come from stored records.
+- The assistant has exactly two tools: `find_team_matches`, `draft_invitations`. Sending is NOT a tool.
+  Drafting creates no notification. Only `POST /api/invitations/{id}/approve` (authenticated captain) sends.
+- Approve is idempotent: state change is `UPDATE ... WHERE status='draft'`; a repeat returns `already_sent`.
+- Roster = `project_roles.filled_by`. Filling a role is `UPDATE ... WHERE filled_by IS NULL` inside
+  `BEGIN IMMEDIATE`, so races for the last role have exactly one winner (loser gets 409).
+- Times: day-of-week (0=Mon..6=Sun) + minutes since midnight, India Standard Time wall clock. Display via
+  `matching.fmt_window`.
+- Matching rule (shown in UI): a student qualifies for a role if they list every required skill; **full match**
+  = available for the whole working window; **partial** = some overlap (shown separately with exact overlap);
+  captain and existing members are excluded; one student fills at most one slot; prefer more distinct roles
+  filled, then profile evidence + shared hours.
+- Demo rows carry `is_demo=1`; the reset touches only those rows.
+- Secrets live only in `.env` (git-ignored). Never put keys in `web/` or the Android source.
+
+## Workflow
+
+- Phases: 1 backend + web priority path · 2 Android shell + native features · 3 QR join, push + inbox, live
+  sync, offline cache · 4 README, Mermaid diagrams, presentation outline, verification table.
+- Commit locally at the end of each phase. **Do not push** — the team pushes to their GitHub org themselves.
+- Keep the code readable for a college hackathon team: small modules, few dependencies.

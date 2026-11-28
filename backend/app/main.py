@@ -1,0 +1,494 @@
+"""SquadSync API. Also serves the vanilla web UI from /web at the site root."""
+import json
+import re
+import secrets
+import sqlite3
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import assistant, invitations, repo, seed
+from .config import WEB_DIR, settings
+from .db import connect, get_db, init_db, now, tx
+from .matching import DAYS, RULE_TEXT, Role, evaluate, find_matches
+from .security import (bearer_token, create_session, current_user, delete_session, hash_password,
+                       verify_password)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    if settings.demo_enabled:
+        conn = connect()
+        try:
+            seed.seed_if_empty(conn)
+        finally:
+            conn.close()
+    yield
+
+
+app = FastAPI(title="SquadSync", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def no_stale_ui(request: Request, call_next):
+    response = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-cache"   # browsers and the WebView always get fresh UI files
+    return response
+
+
+# ---------- request bodies ---------------------------------------------------
+
+class Slot(BaseModel):
+    day: int = Field(ge=0, le=6)
+    start: int = Field(ge=0, le=1439)
+    end: int = Field(ge=1, le=1440)
+
+
+class RegisterBody(BaseModel):
+    email: str = Field(min_length=3, max_length=120, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    password: str = Field(min_length=6, max_length=200)
+    name: str = Field(min_length=1, max_length=80)
+
+
+class LoginBody(BaseModel):
+    email: str
+    password: str
+
+
+class ProfileBody(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    skills: list[str] = []
+    preferred_roles: list[str] = []
+    experience: str = Field(default="", max_length=600)
+    availability: list[Slot] = []
+
+
+class RoleBody(BaseModel):
+    id: int | None = None
+    name: str = Field(min_length=1, max_length=60)
+    required_skills: list[str] = []
+
+
+class ProjectBody(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    goal: str = Field(default="", max_length=300)
+    category: str = Field(default="", max_length=40)
+    window: Slot
+    captain_role: RoleBody | None = None      # used on create: the slot the captain fills
+    roles: list[RoleBody] = []
+
+
+class AssistantBody(BaseModel):
+    project_id: int
+    text: str = Field(default="", max_length=600)
+    conversation_id: str | None = None
+    overrides: dict | None = None             # {day, start, end, roles:[{name, required_skills}]}
+    force_demo: bool = False
+
+
+class DraftBody(BaseModel):
+    project_id: int
+    selections: list[dict]                    # [{role_id, user_id}]
+    conversation_id: str | None = None
+    window: Slot | None = None
+
+
+class MessageBody(BaseModel):
+    message: str = Field(min_length=1, max_length=1500)
+
+
+class ConfirmBody(BaseModel):
+    confirm: bool = False
+
+
+class JoinBody(BaseModel):
+    role_id: int
+    confirm: bool = False
+
+
+def _clean(items: list[str], limit: int = 20) -> list[str]:
+    seen, out = set(), []
+    for item in items:
+        item = " ".join(str(item).split())[:40]
+        if item and item.lower() not in seen:
+            seen.add(item.lower())
+            out.append(item)
+    return out[:limit]
+
+
+def _check_slot(slot: Slot) -> None:
+    if slot.start >= slot.end:
+        raise HTTPException(422, "End time must be after start time")
+
+
+# ---------- meta ---------------------------------------------------------------
+
+@app.get("/api/health")
+def health():
+    return {"ok": True}
+
+
+@app.get("/api/meta")
+def meta():
+    return {
+        "rule": RULE_TEXT, "days": DAYS, "timezone": "IST",
+        "assistant": assistant.mode_info(),
+        "role_catalog": [{"name": c["name"], "required_skills": c["skills"]} for c in assistant.ROLE_CATALOG],
+        "demo": {"enabled": settings.demo_enabled,
+                 "accounts": seed.demo_accounts() if settings.demo_enabled else []},
+    }
+
+
+@app.post("/api/demo/reset")
+def demo_reset(conn: sqlite3.Connection = Depends(get_db)):
+    """Demo only. Re-creates the fictional rows; rows that are not flagged is_demo are untouched."""
+    if not settings.demo_enabled:
+        raise HTTPException(403, "Demo reset is disabled on this server (SQUADSYNC_DEMO is not 1)")
+    return seed.reset_demo(conn)
+
+
+# ---------- account and profile ----------------------------------------------
+
+@app.post("/api/auth/register")
+def register(body: RegisterBody, conn: sqlite3.Connection = Depends(get_db)):
+    try:
+        cur = conn.execute("INSERT INTO users(email, password_hash, name, created_at, updated_at) VALUES (?,?,?,?,?)",
+                           (body.email.strip(), hash_password(body.password), body.name.strip(), now(), now()))
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, "An account with that email already exists")
+    user = conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return {"token": create_session(conn, user["id"]), "user": repo.user_public(conn, user, True)}
+
+
+@app.post("/api/auth/login")
+def login(body: LoginBody, conn: sqlite3.Connection = Depends(get_db)):
+    user = conn.execute("SELECT * FROM users WHERE email = ?", (body.email.strip(),)).fetchone()
+    if user is None or not verify_password(body.password, user["password_hash"]):
+        raise HTTPException(401, "Wrong email or password")
+    return {"token": create_session(conn, user["id"]), "user": repo.user_public(conn, user, True)}
+
+
+@app.post("/api/auth/logout")
+def logout(token: str = Depends(bearer_token), conn: sqlite3.Connection = Depends(get_db)):
+    delete_session(conn, token)
+    return {"ok": True}
+
+
+@app.get("/api/me")
+def me(user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    return repo.user_public(conn, user, True)
+
+
+@app.put("/api/me")
+def update_me(body: ProfileBody, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    for slot in body.availability:
+        _check_slot(slot)
+    with tx(conn):
+        conn.execute("UPDATE users SET name = ?, skills = ?, preferred_roles = ?, experience = ?, updated_at = ? "
+                     "WHERE id = ?", (body.name.strip(), json.dumps(_clean(body.skills)),
+                                      json.dumps(_clean(body.preferred_roles)), body.experience.strip(),
+                                      now(), user["id"]))
+        conn.execute("DELETE FROM availability WHERE user_id = ?", (user["id"],))
+        conn.executemany("INSERT INTO availability(user_id, day, start_min, end_min) VALUES (?,?,?,?)",
+                         [(user["id"], s.day, s.start, s.end) for s in body.availability])
+    return repo.user_public(conn, conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone(), True)
+
+
+@app.get("/api/users/{user_id}")
+def get_user(user_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Student not found")
+    return repo.user_public(conn, row)
+
+
+# ---------- projects -----------------------------------------------------------
+
+def _project_or_404(conn, project_id: int, user) -> dict:
+    row = repo.get_project(conn, project_id)
+    if row is None:
+        raise HTTPException(404, "Project not found")
+    return repo.project_dict(conn, row, user["id"])
+
+
+def _captain_project(conn, project_id: int, user) -> dict:
+    project = _project_or_404(conn, project_id, user)
+    if not project["is_captain"]:
+        raise HTTPException(403, "Only the project captain can do that")
+    return project
+
+
+@app.get("/api/projects")
+def list_projects(q: str = "", skill: str = "", role: str = "", day: int | None = None, mine: bool = False,
+                  user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    projects = [repo.project_dict(conn, row, user["id"])
+                for row in conn.execute("SELECT * FROM projects ORDER BY updated_at DESC, id")]
+    q, skill, role = q.strip().lower(), skill.strip().lower(), role.strip().lower()
+
+    def keep(p: dict) -> bool:
+        if mine and not p["is_member"]:
+            return False
+        if q and q not in f"{p['name']} {p['goal']} {p['category']} {p['captain_name']}".lower():
+            return False
+        if day is not None and p["window"]["day"] != day:
+            return False
+        if skill and not any(skill in s.lower() for r in p["open_roles"] for s in r["required_skills"]):
+            return False
+        if role and not any(role in r["name"].lower() for r in p["open_roles"]):
+            return False
+        return True
+
+    return [p for p in projects if keep(p)]
+
+
+def _new_join_code(conn, name: str) -> str:
+    stem = re.sub(r"[^A-Z0-9]", "", name.upper())[:12] or "TEAM"
+    while True:
+        code = f"{stem}-{secrets.token_hex(2).upper()}"
+        if not conn.execute("SELECT 1 FROM projects WHERE join_code = ?", (code,)).fetchone():
+            return code
+
+
+@app.post("/api/projects")
+def create_project(body: ProjectBody, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    _check_slot(body.window)
+    mine = body.captain_role or RoleBody(name="Captain")
+    with tx(conn):
+        cur = conn.execute(
+            "INSERT INTO projects(name, goal, category, captain_id, join_code, work_day, work_start, work_end, "
+            "is_demo, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (body.name.strip(), body.goal.strip(), body.category.strip(), user["id"],
+             _new_join_code(conn, body.name), body.window.day, body.window.start, body.window.end,
+             user["is_demo"], now(), now()))
+        project_id = cur.lastrowid
+        conn.execute("INSERT INTO project_roles(project_id, name, required_skills, filled_by, filled_at, filled_via, "
+                     "position) VALUES (?,?,?,?,?,'captain',0)",
+                     (project_id, mine.name.strip(), json.dumps(_clean(mine.required_skills)), user["id"], now()))
+        for position, role in enumerate(body.roles, start=1):
+            conn.execute("INSERT INTO project_roles(project_id, name, required_skills, position) VALUES (?,?,?,?)",
+                         (project_id, role.name.strip(), json.dumps(_clean(role.required_skills)), position))
+    return _project_or_404(conn, project_id, user)
+
+
+@app.get("/api/projects/{project_id}")
+def get_project(project_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    return _project_or_404(conn, project_id, user)
+
+
+@app.put("/api/projects/{project_id}")
+def update_project(project_id: int, body: ProjectBody, user=Depends(current_user),
+                   conn: sqlite3.Connection = Depends(get_db)):
+    project = _captain_project(conn, project_id, user)
+    _check_slot(body.window)
+    existing = {r["id"]: r for r in project["roles"]}
+    kept = {r.id for r in body.roles if r.id in existing}
+    with tx(conn):
+        conn.execute("UPDATE projects SET name = ?, goal = ?, category = ?, work_day = ?, work_start = ?, "
+                     "work_end = ?, updated_at = ? WHERE id = ?",
+                     (body.name.strip(), body.goal.strip(), body.category.strip(), body.window.day,
+                      body.window.start, body.window.end, now(), project_id))
+        for role_id, role in existing.items():
+            if role_id not in kept and not role["filled_by"]:      # filled slots are never removed here
+                conn.execute("DELETE FROM project_roles WHERE id = ?", (role_id,))
+        for position, role in enumerate(body.roles, start=1):
+            if role.id in existing:
+                conn.execute("UPDATE project_roles SET name = ?, required_skills = ? WHERE id = ?",
+                             (role.name.strip(), json.dumps(_clean(role.required_skills)), role.id))
+            else:
+                conn.execute("INSERT INTO project_roles(project_id, name, required_skills, position) "
+                             "VALUES (?,?,?,?)", (project_id, role.name.strip(),
+                                                  json.dumps(_clean(role.required_skills)), 100 + position))
+    return _project_or_404(conn, project_id, user)
+
+
+@app.get("/api/projects/{project_id}/dashboard")
+def dashboard(project_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    project = _captain_project(conn, project_id, user)
+    rows = conn.execute("SELECT * FROM invitations WHERE project_id = ? AND status IN ('draft','sent') "
+                        "ORDER BY id", (project_id,)).fetchall()
+    invs = [repo.invitation_dict(conn, r) for r in rows]
+    pending = [i for i in invs if i["status"] == "sent"]
+    drafts = [i for i in invs if i["status"] == "draft"]
+    filled = [r for r in project["roles"] if r["filled_by"]]
+    # Every count is the length of the list returned beside it.
+    return {"project": project,
+            "counts": {"team_size": len(project["roster"]), "filled_roles": len(filled),
+                       "open_roles": len(project["open_roles"]), "pending_invitations": len(pending),
+                       "drafts": len(drafts)},
+            "roster": project["roster"], "filled_roles": filled, "open_roles": project["open_roles"],
+            "pending_invitations": pending, "drafts": drafts}
+
+
+@app.get("/api/projects/{project_id}/matches")
+def project_matches(project_id: int, day: int | None = None, start: int | None = None, end: int | None = None,
+                    user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Plain matching for the project's open roles, no assistant involved."""
+    project = _captain_project(conn, project_id, user)
+    w = project["window"]
+    day, start, end = (w["day"] if day is None else day, w["start"] if start is None else start,
+                       w["end"] if end is None else end)
+    if not (0 <= day <= 6 and 0 <= start < end <= 1440):
+        raise HTTPException(422, "Invalid working window")
+    result = find_matches(repo.open_role_objects(project), repo.all_students(conn), day, start, end,
+                          exclude_ids=repo.member_ids(project))
+    return assistant.decorate(project, result, None)
+
+
+@app.get("/api/recommendations")
+def recommendations(user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Solo-student discovery: the same evaluate() used for teammate matching, pointed the other way."""
+    me_student = repo.student(conn, user["id"])
+    out = []
+    for row in conn.execute("SELECT * FROM projects ORDER BY id"):
+        project = repo.project_dict(conn, row, user["id"])
+        if project["is_member"]:
+            continue
+        w = project["window"]
+        for role in project["open_roles"]:
+            cand = evaluate(Role(role["id"], role["name"], role["required_skills"]), me_student,
+                            w["day"], w["start"], w["end"])
+            if cand and cand["fit"] != "none":
+                out.append({"project": project, "role_id": role["id"], "role_name": role["name"],
+                            "fit": cand["fit"], "overlap_label": cand["overlap_label"],
+                            "overlap_pct": cand["overlap_pct"], "why": cand["why"], "score": cand["score"]})
+    out.sort(key=lambda r: (r["fit"] != "full", -r["score"], r["project"]["id"]))
+    return out
+
+
+# ---------- joining with a team code (QR in Phase 3) ---------------------------
+
+@app.get("/api/join/{code}")
+def join_preview(code: str, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    row = conn.execute("SELECT * FROM projects WHERE join_code = ?", (code.strip(),)).fetchone()
+    if row is None:
+        raise HTTPException(404, "That join code is not valid")
+    project = repo.project_dict(conn, row, user["id"])
+    me_student = repo.student(conn, user["id"])
+    w = project["window"]
+    roles = []
+    for role in project["open_roles"]:
+        cand = evaluate(Role(role["id"], role["name"], role["required_skills"]), me_student,
+                        w["day"], w["start"], w["end"])
+        roles.append({**role, "eligible": cand is not None, "fit": cand["fit"] if cand else None,
+                      "why": cand["why"] if cand else
+                      f"Your profile does not list {', '.join(role['required_skills'])}."})
+    return {"project": {k: project[k] for k in ("id", "name", "goal", "captain_name", "window", "roster",
+                                                "team_size", "is_member")},
+            "open_roles": roles}
+
+
+@app.post("/api/join/{code}")
+def join(code: str, body: JoinBody, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    if not body.confirm:
+        raise HTTPException(400, "Joining needs an explicit confirmation")
+    return invitations.join_by_code(conn, user, code, body.role_id)
+
+
+# ---------- assistant ------------------------------------------------------------
+
+@app.post("/api/assistant/message")
+def assistant_message(body: AssistantBody, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    project = _project_or_404(conn, body.project_id, user)
+    return assistant.handle_message(conn, user, project, body.text, body.conversation_id,
+                                    body.overrides, body.force_demo)
+
+
+@app.post("/api/assistant/draft")
+def assistant_draft(body: DraftBody, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Runs the draft_invitations tool for the candidates the captain ticked. Sends nothing."""
+    project = _captain_project(conn, body.project_id, user)
+    run = assistant.last_run(conn, user["id"], project["id"], body.conversation_id)
+    if body.window:
+        _check_slot(body.window)
+        day, start, end = body.window.day, body.window.start, body.window.end
+    elif run:
+        interp = json.loads(run["interpretation"])
+        day, start, end = interp["day"], interp["start"], interp["end"]
+    else:
+        w = project["window"]
+        day, start, end = w["day"], w["start"], w["end"]
+    return invitations.draft_invitations(conn, user, project, body.selections, day, start, end)
+
+
+# ---------- invitations ----------------------------------------------------------
+
+@app.get("/api/invitations")
+def list_invitations(box: str = "received", user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    if box == "sent":
+        rows = conn.execute("SELECT * FROM invitations WHERE from_user = ? ORDER BY id DESC", (user["id"],))
+    else:   # a recipient never sees drafts: until the captain approves, nothing exists for them
+        rows = conn.execute("SELECT * FROM invitations WHERE to_user = ? AND status NOT IN ('draft','cancelled') "
+                            "ORDER BY id DESC", (user["id"],))
+    return [repo.invitation_dict(conn, r) for r in rows.fetchall()]
+
+
+@app.get("/api/invitations/{inv_id}")
+def get_invitation(inv_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    return repo.invitation_dict(conn, invitations.get_visible(conn, user, inv_id))
+
+
+@app.put("/api/invitations/{inv_id}")
+def edit_draft(inv_id: int, body: MessageBody, user=Depends(current_user),
+               conn: sqlite3.Connection = Depends(get_db)):
+    inv = invitations.get_visible(conn, user, inv_id)
+    if inv["from_user"] != user["id"]:
+        raise HTTPException(403, "Only the sender can edit this invitation")
+    changed = conn.execute("UPDATE invitations SET message = ?, updated_at = ? WHERE id = ? AND status = 'draft'",
+                           (body.message.strip(), now(), inv_id)).rowcount
+    if not changed:
+        raise HTTPException(409, "Only drafts can be edited")
+    return repo.invitation_dict(conn, invitations.get_visible(conn, user, inv_id))
+
+
+@app.delete("/api/invitations/{inv_id}")
+def cancel_invitation(inv_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    inv = invitations.get_visible(conn, user, inv_id)
+    if inv["from_user"] != user["id"]:
+        raise HTTPException(403, "Only the sender can cancel this invitation")
+    conn.execute("UPDATE invitations SET status = 'cancelled', updated_at = ? WHERE id = ? "
+                 "AND status IN ('draft','sent')", (now(), inv_id))
+    return {"ok": True}
+
+
+@app.post("/api/invitations/{inv_id}/approve")
+def approve_invitation(inv_id: int, body: ConfirmBody, user=Depends(current_user),
+                       idempotency_key: str | None = Header(default=None),
+                       conn: sqlite3.Connection = Depends(get_db)):
+    """The approval gate. Authenticated captain + explicit confirm. Not reachable by the assistant."""
+    if not body.confirm:
+        raise HTTPException(400, "Sending needs an explicit confirmation")
+    return invitations.approve(conn, user, inv_id, idempotency_key)
+
+
+@app.post("/api/invitations/{inv_id}/accept")
+def accept_invitation(inv_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    return invitations.accept(conn, user, inv_id)
+
+
+@app.post("/api/invitations/{inv_id}/decline")
+def decline_invitation(inv_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    return invitations.decline(conn, user, inv_id)
+
+
+# ---------- inbox ------------------------------------------------------------------
+
+@app.get("/api/notifications")
+def list_notifications(user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    rows = conn.execute("SELECT * FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 100",
+                        (user["id"],)).fetchall()
+    items = [dict(r) for r in rows]
+    return {"items": items, "unread": sum(1 for i in items if not i["is_read"])}
+
+
+@app.post("/api/notifications/read")
+def mark_read(user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    conn.execute("UPDATE notifications SET is_read = 1 WHERE user_id = ?", (user["id"],))
+    return {"ok": True}
+
+
+# Web UI last, so /api/* routes win.
+app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
