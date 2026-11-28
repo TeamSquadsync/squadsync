@@ -22,6 +22,9 @@ Once a team exists, two more features keep it working:
 - **Meeting requests.** Any teammate can ask for a Google Meet session (project update, discussion or
   task review). The captain accepts or declines, the team is notified, and everyone gets a reminder
   15 minutes before.
+- **Leaving and removing.** A member can leave a team and the captain can remove a member, each after
+  a confirm step. The other side is notified at once and the role opens again. Earned stars are kept.
+  When the captain removes someone, the team's join code and QR change so the old ones stop working.
 
 **Live demo:** <https://squadsync-p4n4.onrender.com> (free hosting: the first visit after a quiet spell
 takes up to a minute to wake). It runs on a hosted MySQL-compatible database (TiDB Cloud), so accounts

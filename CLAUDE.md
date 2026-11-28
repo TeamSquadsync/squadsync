@@ -20,6 +20,7 @@ backend/
     invitations.py  draft / approve / accept / decline / join logic
     tasks.py        tasks + star reputation (counted from approved tasks, never stored)
     meetings.py     meeting requests, Meet link, 15-minute reminders
+    membership.py   a member leaves / the captain removes a member; the other side is notified
     inbox.py        notify(): the one place that writes inbox notifications (each has a `route`)
     assistant.py    interpretation, the two tools, demo mode, result views
     gemini.py       small REST client for Gemini tool calling (replaceable)
@@ -47,7 +48,10 @@ backend\.venv\Scripts\python -m pip install -r backend\requirements.txt
 # run backend + web UI  ->  http://localhost:8000
 backend\.venv\Scripts\python -m uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8000 --reload
 
-# every automated check (pytest + live API + 4 browser suites); needs the backend running
+# every automated check (pytest + live API + 6 browser suites); needs the backend running
+# (it resets DEMO data: with the shared DATABASE_URL in .env that is the live site's demo data.
+#  To test without touching it, start a second server with DATABASE_URL= empty on another port
+#  and run  .\scripts\check-all.ps1 -Url http://127.0.0.1:8001 )
 .\scripts\check-all.ps1
 
 # tests only
@@ -165,6 +169,19 @@ Reset demo data: `POST /api/demo/reset` (or the button on the sign-in screen).
   keeps idle connections open; opening one takes seconds.
 - Browser checks must poll for a result (`wait` / `settles`), never sleep a fixed time after a click.
 - `SUM()` is a Decimal in MySQL; the adapter converts it. Keep new aggregates going through `conn.execute`.
+
+## Leaving a team, removing a member (rules to keep)
+
+- `POST /api/projects/{id}/leave` (the member) and `POST /api/projects/{id}/members/{user}/remove`
+  (the captain). Both need `{"confirm": true}`. All logic is in `membership.py`.
+- The slot is emptied with `UPDATE ... WHERE id = ? AND filled_by = ?` inside `tx()`, and the notice
+  (`member_left` to the captain, `member_removed` to the member) is written in the same transaction.
+  A repeat, or leave racing remove, gets 409 and notifies nobody.
+- The captain can neither leave nor be removed.
+- Removal by the captain changes the join code (the removed person knows the old one). A voluntary
+  leave does not; they may rejoin while the role is open.
+- Nothing is deleted: approved tasks and stars stay; unfinished tasks stay on the board with
+  `assignee_left: true` for the captain to approve or remove. Someone off the team cannot submit a task.
 
 ## Tasks, stars and meetings (rules to keep)
 

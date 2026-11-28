@@ -9,7 +9,7 @@ Google APIs image). **No physical phone was used.**
 
 | Status | Meaning | Count |
 |---|---|---|
-| ✅ Automated | A script in this repo checks it. Re-run with `.\scripts\check-all.ps1`. | 124 checks in 7 suites, all passing |
+| ✅ Automated | A script in this repo checks it. Re-run with `.\scripts\check-all.ps1`. | 145 checks in 8 suites, all passing |
 | 🟢 Emulator | Exercised by hand-driven commands on the Android emulator. Not a saved suite. | 21 areas, all passed |
 | 🟡 Compiles only | Builds, but was never run. | 2 items |
 | 📱 Needs a phone | Cannot be shown on an emulator. | 6 items |
@@ -21,13 +21,14 @@ Google APIs image). **No physical phone was used.**
 
 | Suite | Command | Result |
 |---|---|---|
-| Backend tests | `python -m pytest backend\tests -q` | 42 passed |
+| Backend tests | `python -m pytest backend\tests -q` | 47 passed |
 | Live API checks: real server, real SQLite file | `python backend\scripts\verify_phase1.py` | 12 of 12 |
 | Browser: main flow | `python backend\scripts\browser_checks\web_flow.py` | 22 of 22 |
 | Browser: native bridge contract | `python backend\scripts\browser_checks\native_bridge.py` | 9 of 9 |
 | Browser: QR, live sync, offline | `python backend\scripts\browser_checks\live_sync_qr_offline.py` | 14 of 14 |
 | Browser: role filled after preview | `python backend\scripts\browser_checks\stale_join_preview.py` | 6 of 6 |
 | Browser: tasks, stars, meetings | `python backend\scripts\browser_checks\tasks_meetings.py` | 19 of 19 |
+| Browser: leaving and removing | `python backend\scripts\browser_checks\team_exit.py` | 16 of 16 |
 
 The browser checks drive the real web UI in headless Microsoft Edge at phone width.
 
@@ -63,6 +64,11 @@ The browser checks drive the real web UI in headless Microsoft Edge at phone wid
 | Demo reset | Fictional rows restored; a real account and its project survive |
 | Tasks and stars | Only the captain assigns and approves; nothing can be approved before it is marked done; the assignee cannot award herself stars; stars must be 1 to 5; a second approval changes nothing; send-back reopens with no stars; a captain's own task earns none; approved tasks cannot be deleted; totals and history match on profile, roster and match suggestions |
 | Meeting requests | Members only; past times and non-Meet links refused; a member's request waits for the captain and only the captain is told; accepting schedules it and notifies the team once; the captain's own request is scheduled at once; link can be added later; decline and cancel are reported |
+| Leaving a team | Needs a confirmation; the role reopens; the captain gets one notice; a repeat is refused and tells nobody again; the join code is unchanged and the member can rejoin; the captain cannot leave |
+| Removing a member | Captain only (outsider and member refused); needs a confirmation; the member gets one notice; the join code changes and the old one stops working; the removed member loses the team screens |
+| What an exit keeps | Stars and approved tasks stay; unfinished tasks stay on the board marked as left; work finished before leaving can still be approved; someone off the team cannot mark a task done |
+| Leave and remove at the same moment | Exactly one succeeds, the roster changes once, and exactly one notice is sent |
+| Leaving and removing in the web UI | Remove shown only to the captain and never beside themselves; Leave shown only to members; both ask first and cancelling changes nothing; the other person's open screen updates by itself; the notice opens the project |
 | Reminders | Sent to every member once, only for scheduled meetings starting within 15 minutes; a second check sends nothing |
 | Push for tasks and meetings | Each notification is pushed at most once and carries the screen to open (FCM replaced by a stand-in) |
 | Offline in the web UI | Banner shown; server actions refused with a message; screen reloads when back online |
@@ -191,6 +197,14 @@ Measured from the laptop: about 0.1 s per query, 0.7 to 1.2 s for a typical scre
 Not checked on the deployed app: the five browser suites (they were run against a local server on
 the same hosted database), the Android app after the switch, and data surviving a Render restart
 (it follows from the data being in TiDB, but nobody restarted the service to watch it).
+
+### Leaving and removing: where it was checked
+
+The five backend tests for this feature pass on SQLite and on the hosted MySQL-compatible test
+database. The 16 browser checks and the full `check-all.ps1` run (8 groups, 145 checks) were run
+against a local server on SQLite, not against the live site's database, to leave its data alone.
+Not checked: this feature in the Android app, and push delivery of the two new notices through
+real Firebase (they use the same path as every other notice).
 
 ## 🟡 Compiles only
 

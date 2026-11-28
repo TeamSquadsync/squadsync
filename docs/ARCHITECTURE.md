@@ -269,7 +269,7 @@ gives MySQL the same small interface the code already used and handles the diffe
 | `COLLATE NOCASE` on email and join code | An explicit case-insensitive collation (`utf8mb4_general_ci`) on those two columns | Same behaviour. Stated explicitly because MySQL-compatible servers differ in their default: TiDB compares case-sensitively. |
 | A new connection per request | A small pool of reused connections | Connecting to a remote database is slow. |
 
-Both run the same 42 backend tests and the same live and browser suites.
+Both run the same backend tests and the same live and browser suites.
 
 ## Design rules
 
@@ -285,6 +285,10 @@ Both run the same 42 backend tests and the same live and browser suites.
 - **Stars are awarded once, by the captain, for finished work.** Approval is a conditional update from
   `submitted` to `approved`; a repeat changes nothing, and a captain's own task earns no stars.
   Reputation is shown as evidence beside a match and never changes eligibility or ranking.
+- **Ending a membership is a conditional update too.** A member leaving, or the captain removing
+  them, empties the slot only if that person still holds it, and writes the notice to the other side
+  in the same transaction. Leave racing remove changes the roster once and sends one notice. Removal
+  by the captain also changes the join code; nothing is deleted, so earned stars stay.
 - **A meeting reminder is claimed before it is sent.** `reminded_at` is set with a conditional update,
   so the background loop and an inbox load can both check without sending twice.
 - **Live sync carries no data.** The WebSocket only says "something changed"; clients re-fetch

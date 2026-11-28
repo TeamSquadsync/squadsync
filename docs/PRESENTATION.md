@@ -116,7 +116,7 @@ Show the sequence diagram in `docs/ARCHITECTURE.md`.
 
 Show the summary table in `docs/VERIFICATION.md`.
 
-- 124 automated checks pass, including the ten behaviours the brief asked us to test.
+- 145 automated checks pass, including the ten behaviours the brief asked us to test.
 - The live assistant was run against Groq, and remote push against Firebase.
 - The Android features were exercised on an emulator, including a real remote push through Firebase.
 - Testing found three real bugs, which we fixed.

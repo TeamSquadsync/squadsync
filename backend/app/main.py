@@ -12,7 +12,7 @@ from fastapi import (BackgroundTasks, Depends, FastAPI, Header, HTTPException, R
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import assistant, db_mysql, invitations, meetings, push, repo, seed, tasks
+from . import assistant, db_mysql, invitations, meetings, membership, push, repo, seed, tasks
 from .config import WEB_DIR, settings
 from .db import connect, database_name, get_db, init_db, integrity_errors, now, tx
 from .events import live
@@ -361,12 +361,7 @@ def list_projects(q: str = "", skill: str = "", role: str = "", day: int | None 
     return [p for p in projects if keep(p)]
 
 
-def _new_join_code(conn, name: str) -> str:
-    stem = re.sub(r"[^A-Z0-9]", "", name.upper())[:12] or "TEAM"
-    while True:
-        code = f"{stem}-{secrets.token_hex(2).upper()}"
-        if not conn.execute("SELECT 1 FROM projects WHERE join_code = ?", (code,)).fetchone():
-            return code
+_new_join_code = membership.new_join_code
 
 
 @app.post("/api/projects")
@@ -616,6 +611,26 @@ def join(code: str, body: JoinBody, user=Depends(current_user), conn: sqlite3.Co
     if not body.confirm:
         raise HTTPException(400, "Joining needs an explicit confirmation")
     return invitations.join_by_code(conn, user, code, body.role_id)
+
+
+# ---------- leaving a team, removing a member ----------------------------------------
+
+@app.post("/api/projects/{project_id}/leave")
+def leave_team(project_id: int, body: ConfirmBody, background: BackgroundTasks, user=Depends(current_user),
+               conn: sqlite3.Connection = Depends(get_db)):
+    if not body.confirm:
+        raise HTTPException(400, "Leaving a team needs an explicit confirmation")
+    background.add_task(push.deliver_untried)
+    return membership.leave(conn, user, project_id)
+
+
+@app.post("/api/projects/{project_id}/members/{member_id}/remove")
+def remove_member(project_id: int, member_id: int, body: ConfirmBody, background: BackgroundTasks,
+                  user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    if not body.confirm:
+        raise HTTPException(400, "Removing a member needs an explicit confirmation")
+    background.add_task(push.deliver_untried)
+    return membership.remove(conn, user, project_id, member_id)
 
 
 # ---------- assistant ------------------------------------------------------------

@@ -13,7 +13,7 @@ from .db import now, tx
 from .inbox import notify
 
 
-def _task_dict(row: sqlite3.Row, viewer_id: int, captain_id: int) -> dict:
+def _task_dict(row: sqlite3.Row, viewer_id: int, captain_id: int, assignee_left: bool = False) -> dict:
     is_captain = viewer_id == captain_id
     is_assignee = viewer_id == row["assignee_id"]
     return {
@@ -27,6 +27,8 @@ def _task_dict(row: sqlite3.Row, viewer_id: int, captain_id: int) -> dict:
         # Nobody awards stars to themselves: a captain's own task is approved without stars.
         "earns_stars": row["assignee_id"] != captain_id,
         "can_delete": is_captain and row["status"] != "approved",
+        # The assignee has left or was removed. The captain can still approve finished work.
+        "assignee_left": assignee_left,
     }
 
 
@@ -37,7 +39,8 @@ def list_tasks(conn: sqlite3.Connection, project: dict, viewer_id: int) -> list[
     rows = conn.execute(_SELECT + "WHERE t.project_id = ? ORDER BY "
                         "CASE t.status WHEN 'submitted' THEN 0 WHEN 'open' THEN 1 ELSE 2 END, t.id DESC",
                         (project["id"],)).fetchall()
-    return [_task_dict(r, viewer_id, project["captain_id"]) for r in rows]
+    on_team = repo.member_ids(project)
+    return [_task_dict(r, viewer_id, project["captain_id"], r["assignee_id"] not in on_team) for r in rows]
 
 
 def _load(conn: sqlite3.Connection, task_id: int) -> tuple[sqlite3.Row, sqlite3.Row]:
@@ -71,6 +74,10 @@ def submit(conn: sqlite3.Connection, user: sqlite3.Row, task_id: int) -> dict:
         task, project = _load(conn, task_id)
         if task["assignee_id"] != user["id"]:
             raise HTTPException(403, "Only the person the task is assigned to can mark it done")
+        if user["id"] != project["captain_id"] and not conn.execute(
+                "SELECT 1 FROM project_roles WHERE project_id = ? AND filled_by = ?",
+                (project["id"], user["id"])).fetchone():
+            raise HTTPException(403, "You are no longer on this team")
         done = conn.execute("UPDATE tasks SET status = 'submitted', submitted_at = ?, updated_at = ? "
                             "WHERE id = ? AND status = 'open'", (now(), now(), task_id)).rowcount
         if not done:

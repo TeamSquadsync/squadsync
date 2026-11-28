@@ -452,7 +452,9 @@ async function renderProject(id) {
     <div class="card"><h2>Roster (${p.roster.length})</h2>
       <ul class="plain">${p.roster.map((m) => `<li><div class="row between"><span><a href="#/user/${m.user_id}"><b>${esc(m.name)}</b></a>
         ${m.is_captain ? '<span class="pill ok">Captain</span>' : ''}</span><span class="muted">${esc(m.role)}</span></div>
-        <div class="small">${repLabel(m.reputation)}</div></li>`).join('')}</ul></div>
+        <div class="row between"><span class="small">${repLabel(m.reputation)}</span>${removeButton(p, m)}</div></li>`).join('')}</ul>
+      ${p.is_member && !p.is_captain ? `<div class="row end section"><button class="small ghost danger" data-act="leaveTeam"
+        data-project="${p.id}" data-name="${esc(p.name)}" data-captain="${esc(p.captain_name)}">Leave this team</button></div>` : ''}</div>
     <div class="card"><h2>Open roles (${p.open_roles.length})</h2>
       ${p.open_roles.length ? `<ul class="plain">${p.open_roles.map((r) => `<li><b>${esc(r.name)}</b>
         <div class="row" style="margin-top:4px"><span class="muted small">Requires</span> ${skillPills(r.required_skills) || '<span class="muted small">no specific skill</span>'}</div></li>`).join('')}</ul>`
@@ -471,6 +473,35 @@ async function renderProject(id) {
     api(`/projects/${id}/qr`).then((qr) => { const box = $('#qr-box'); if (box) box.innerHTML = qr.svg; }).catch(() => {});
   }
 }
+
+// ---------- leaving a team, removing a member -----------------------------------------
+// Shown to the captain beside every member except themselves. The server checks again.
+const removeButton = (p, m) => (p.is_captain && !m.is_captain
+  ? `<button class="small ghost danger" data-act="removeMember" data-project="${p.id}" data-user="${m.user_id}"
+      data-name="${esc(m.name)}" data-role="${esc(m.role)}" aria-label="Remove ${esc(m.name)} from the team">Remove</button>` : '');
+
+actions.leaveTeam = async (el) => {
+  const ok = await confirmDialog(`Leave ${el.dataset.name}?`,
+    `<p>${esc(el.dataset.captain)} is told straight away and your role opens again.</p>
+     <p class="muted small">Stars you have earned are kept. Tasks you have not finished stay with the team. You can rejoin later if the role is still open.</p>`,
+    'Leave team');
+  if (!ok) return;
+  await api(`/projects/${el.dataset.project}/leave`, { method: 'POST', body: { confirm: true } });
+  toast(`You left ${el.dataset.name}`);
+  await router();
+};
+actions.removeMember = async (el) => {
+  const first = el.dataset.name.split(' ')[0];
+  const ok = await confirmDialog(`Remove ${el.dataset.name} from the team?`,
+    `<p>${esc(first)} is told straight away and the ${esc(el.dataset.role)} role opens again.</p>
+     <p class="muted small">The team's join code and QR change, so the old ones stop working. Stars ${esc(first)} already earned are kept,
+       and their unfinished tasks stay on the board for you to approve or remove.</p>`,
+    'Remove from team');
+  if (!ok) return;
+  const out = await api(`/projects/${el.dataset.project}/members/${el.dataset.user}/remove`, { method: 'POST', body: { confirm: true } });
+  toast(`${first} was removed. New join code: ${out.join_code}`);
+  await router();
+};
 
 // ---------- create / edit project -----------------------------------------------------
 const roleRow = (r = {}) => `<div class="role-row" data-role-id="${r.id || ''}">
@@ -547,7 +578,7 @@ async function renderDashboard(id) {
         <button class="tile" data-act="jump" data-to="sec-drafts"><b>${d.counts.drafts}</b><span>Drafts to review</span></button>
       </div>
       <div class="card section" id="sec-roster"><h2>Team (${d.roster.length})</h2><ul class="plain">${d.roster.map((m) =>
-        `<li class="row between"><b>${esc(m.name)}</b><span class="muted small">${m.is_captain ? 'Captain' : 'Joined ' + esc(when(m.joined_at))}</span></li>`).join('')}</ul></div>
+        `<li class="row between"><span><b>${esc(m.name)}</b><br><span class="muted small">${m.is_captain ? 'Captain' : 'Joined ' + esc(when(m.joined_at))}</span></span>${removeButton(p, m)}</li>`).join('')}</ul></div>
       <div class="card" id="sec-filled"><h2>Filled roles (${d.filled_roles.length})</h2><ul class="plain">${d.filled_roles.map((r) =>
         `<li class="row between"><b>${esc(r.name)}</b><span>${esc(r.member_name)}</span></li>`).join('')}</ul></div>
       <div class="card" id="sec-open"><h2>Open roles (${d.open_roles.length})</h2>
@@ -977,7 +1008,8 @@ async function renderTasks(id) {
       <div class="row between"><h3>${esc(t.title)}</h3>
         <span class="pill ${t.status === 'approved' ? 'ok' : t.status === 'submitted' ? 'warn' : 'plain'}">${{ open: 'To do', submitted: 'Waiting for review', approved: 'Approved' }[t.status]}</span></div>
       ${t.description ? `<p class="small">${esc(t.description)}</p>` : ''}
-      <p class="small muted">Assigned to <a href="#/user/${t.assignee_id}">${esc(t.assignee_name)}</a></p>
+      <p class="small muted">Assigned to <a href="#/user/${t.assignee_id}">${esc(t.assignee_name)}</a>
+        ${t.assignee_left ? '<span class="pill warn">Left the team</span>' : ''}</p>
       ${t.status === 'approved' ? `<p>${t.stars ? starsRow(t.stars) : '<span class="muted small">Captain\'s own task: no stars</span>'}
         ${t.review_note ? `<span class="small"> “${esc(t.review_note)}”</span>` : ''}</p>` : ''}
       ${t.status === 'open' && t.review_note ? `<div class="banner warn small">Sent back: ${esc(t.review_note)}</div>` : ''}
