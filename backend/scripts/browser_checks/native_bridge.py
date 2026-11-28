@@ -7,16 +7,39 @@ This proves the web UI calls the bridge correctly; it does not exercise the real
 import asyncio, json, os, subprocess, sys, tempfile, time, urllib.request
 import websockets
 
+# Each run uses a throwaway browser profile. Killing only the launcher leaves the browser's child
+# processes (and the profile, about 90 MB) behind, so stop every process using the profile and delete it.
+PROFILES = []
+
+
+def new_profile():
+    PROFILES.append(tempfile.mkdtemp(prefix="squadsync_check_"))
+    return PROFILES[-1]
+
+
+def close_browser(process):
+    import shutil
+    subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
+    for folder in PROFILES:
+        name = os.path.basename(folder)
+        subprocess.run(["powershell", "-NoProfile", "-Command",
+                        "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*" + name + "*' "
+                        "-and $_.Name -match 'msedge|chrome' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force "
+                        "-ErrorAction SilentlyContinue }"], capture_output=True)
+    time.sleep(1)
+    for folder in PROFILES:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8000").rstrip("/")
 exe = next(b for b in [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
                        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
                        r"C:\Program Files\Google\Chrome\Application\chrome.exe"] if os.path.exists(b))
 PORT = 9334
 proc = subprocess.Popen([exe, "--headless=new", f"--remote-debugging-port={PORT}", "--no-first-run", "--disable-gpu",
-                         f"--user-data-dir={tempfile.mkdtemp()}", "about:blank"],
+                         f"--user-data-dir={new_profile()}", "about:blank"],
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 steps = []
-
 # The server may have a live AI key. These checks must be repeatable and must not spend the key's
 # free quota, so every assistant request made by the page is switched to demo mode on its way out.
 FORCE_DEMO = """(() => { const realFetch = window.fetch; window.fetch = (url, options) => {
@@ -133,6 +156,6 @@ async def main():
 try:
     asyncio.run(main())
 finally:
-    proc.kill()
+    close_browser(proc)
 print(f"\n{sum(steps)}/{len(steps)} bridge checks passed")
 sys.exit(0 if all(steps) and steps else 1)

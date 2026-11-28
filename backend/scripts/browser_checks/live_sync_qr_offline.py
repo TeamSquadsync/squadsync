@@ -6,6 +6,30 @@ r"""Needs: the backend running, and Microsoft Edge or Chrome installed.
 import asyncio, json, os, subprocess, sys, tempfile, time, urllib.request
 import websockets
 
+# Each run uses a throwaway browser profile. Killing only the launcher leaves the browser's child
+# processes (and the profile, about 90 MB) behind, so stop every process using the profile and delete it.
+PROFILES = []
+
+
+def new_profile():
+    PROFILES.append(tempfile.mkdtemp(prefix="squadsync_check_"))
+    return PROFILES[-1]
+
+
+def close_browser(process):
+    import shutil
+    subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
+    for folder in PROFILES:
+        name = os.path.basename(folder)
+        subprocess.run(["powershell", "-NoProfile", "-Command",
+                        "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*" + name + "*' "
+                        "-and $_.Name -match 'msedge|chrome' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force "
+                        "-ErrorAction SilentlyContinue }"], capture_output=True)
+    time.sleep(1)
+    for folder in PROFILES:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8000").rstrip("/")
 OUT = os.path.join(tempfile.gettempdir(), "squadsync_checks"); os.makedirs(OUT, exist_ok=True)
 exe = next(b for b in [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
@@ -13,8 +37,6 @@ exe = next(b for b in [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedg
                        r"C:\Program Files\Google\Chrome\Application\chrome.exe"] if os.path.exists(b))
 PORT = 9335
 steps = []
-
-
 def ok(name, cond, detail=""):
     steps.append(bool(cond)); print(("PASS  " if cond else "FAIL  ") + name + (f"  -- {detail}" if detail else ""), flush=True)
 
@@ -83,7 +105,7 @@ async def main():
     for i in range(2):
         port = PORT + i
         procs.append(subprocess.Popen([exe, "--headless=new", f"--remote-debugging-port={port}", "--no-first-run",
-                                       "--disable-gpu", "--window-size=412,900", f"--user-data-dir={tempfile.mkdtemp()}",
+                                       "--disable-gpu", "--window-size=412,900", f"--user-data-dir={new_profile()}",
                                        "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     try:
         for i in range(2):
@@ -183,7 +205,7 @@ async def main():
         ok("No JavaScript errors", not cap.errors and not rec.errors, "; ".join((cap.errors + rec.errors)[:2]))
     finally:
         for p in procs:
-            p.kill()
+            close_browser(p)
     call("/api/demo/reset")
 
 

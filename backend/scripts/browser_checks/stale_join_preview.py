@@ -6,13 +6,35 @@ r"""Needs: the backend running, and Microsoft Edge or Chrome installed.
 import asyncio, json, os, subprocess, sys, tempfile, time, urllib.request
 import websockets
 
+# Each run uses a throwaway browser profile. Killing only the launcher leaves the browser's child
+# processes (and the profile, about 90 MB) behind, so stop every process using the profile and delete it.
+PROFILES = []
+
+
+def new_profile():
+    PROFILES.append(tempfile.mkdtemp(prefix="squadsync_check_"))
+    return PROFILES[-1]
+
+
+def close_browser(process):
+    import shutil
+    subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
+    for folder in PROFILES:
+        name = os.path.basename(folder)
+        subprocess.run(["powershell", "-NoProfile", "-Command",
+                        "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*" + name + "*' "
+                        "-and $_.Name -match 'msedge|chrome' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force "
+                        "-ErrorAction SilentlyContinue }"], capture_output=True)
+    time.sleep(1)
+    for folder in PROFILES:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8000").rstrip("/")
 exe = next(b for b in [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
                        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"] if os.path.exists(b))
 PORT = 9340
 steps = []
-
-
 def ok(name, cond, detail=""):
     steps.append(bool(cond)); print(("PASS  " if cond else "FAIL  ") + name + (f"  -- {detail}" if detail else ""), flush=True)
 
@@ -28,7 +50,7 @@ async def main():
     tok = lambda n: call("/api/auth/login", {"email": f"{n}@squadsync.demo", "password": "demo1234"})["token"]
     zoya, meera = tok("zoya"), tok("meera")
     proc = subprocess.Popen([exe, "--headless=new", f"--remote-debugging-port={PORT}", "--no-first-run", "--disable-gpu",
-                             f"--user-data-dir={tempfile.mkdtemp()}", "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                             f"--user-data-dir={new_profile()}", "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(40):
             try:
@@ -92,7 +114,7 @@ async def main():
         await js("window.dispatchEvent(new Event('online'))")
         ok("Back online the screen loads by itself", await wait("document.querySelector('#view h1') && document.querySelector('#view h1').innerText==='Invitations'"))
     finally:
-        proc.kill()
+        close_browser(proc)
     call("/api/demo/reset")
 
 

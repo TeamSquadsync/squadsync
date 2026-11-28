@@ -122,6 +122,21 @@ when asked to draft, and five quick requests exhausted the free tier's 8,000 tok
 The app now tells the model what is on screen, asks for minimal reasoning, and waits and retries
 once on a short rate limit.
 
+## ☁️ Checked on the deployed server
+
+The backend is deployed on Render at <https://squadsync-p4n4.onrender.com>. Against that address:
+
+| Check | Result |
+|---|---|
+| Live API checks (`verify_phase1.py`) | 12 of 12 |
+| Browser suites (main flow, bridge, QR + live sync + offline, stale preview) | 22, 9, 14 and 6: all pass |
+| Live sync over the secure WebSocket | another client updated 0.6 to 0.8 seconds after a change |
+| Live assistant through Groq (`verify_live_assistant.py`) | 14 of 14, answers in about 1.3 seconds |
+| Android app built for this address, on the emulator | signs in over HTTPS, loads the feed and fonts, live socket connected, other sites blocked |
+
+Not configured on the deployed server: Firebase push (no secret file uploaded), so invitations arrive
+as inbox updates there.
+
 ## 🟡 Compiles only
 
 | Item | State |

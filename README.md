@@ -13,6 +13,11 @@ explains why, drafts invitations, and sends nothing until the captain approves.
 - **Backend** (Python, FastAPI, SQLite): one database for both clients. A change made on one client
   shows up on the other.
 
+**Live demo:** <https://squadsync-p4n4.onrender.com> (free hosting: the first visit after a quiet spell
+takes up to a minute to wake, and data resets to the demo accounts on restart) ·
+**Android app:** download `app-debug.apk` from the repository's
+[Releases](https://github.com/TeamSquadsync/squadsync/releases) page.
+
 More detail: [deploying and sharing the app](docs/DEPLOY.md) · [architecture and diagrams](docs/ARCHITECTURE.md) ·
 [verification table](docs/VERIFICATION.md) · [presentation outline](docs/PRESENTATION.md) ·
 [specification](docs/SPEC.d)
