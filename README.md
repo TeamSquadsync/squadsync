@@ -25,7 +25,7 @@ Once a team exists, two more features keep it working:
 **Live demo:** <https://squadsync-p4n4.onrender.com> (free hosting: the first visit after a quiet spell
 takes up to a minute to wake, and data resets to the demo accounts on restart) ·
 **Android app:** download `app-debug.apk` from the repository's
-[Releases](https://github.com/TeamSquadsync/squadsync/releases) page.
+[Releases](https://github.com/TeamSquadsync/squadsync/releases/latest) page.
 
 More detail: [deploying and sharing the app](docs/DEPLOY.md) · [architecture and diagrams](docs/ARCHITECTURE.md) ·
 [verification table](docs/VERIFICATION.md) · [presentation outline](docs/PRESENTATION.md) ·
