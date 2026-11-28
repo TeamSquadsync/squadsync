@@ -234,7 +234,10 @@ def _check_slot(slot: Slot) -> None:
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "database": database_name()}
+    info = {"ok": True, "database": database_name()}
+    if settings.database_problem:
+        info["database_note"] = settings.database_problem
+    return info
 
 
 @app.get("/api/meta")

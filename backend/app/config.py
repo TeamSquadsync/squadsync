@@ -22,11 +22,28 @@ def _load_dotenv(path: Path) -> None:
 _load_dotenv(REPO_DIR / ".env")
 
 
+def _clean_database_url(value: str) -> str:
+    """Forgive the usual copy-and-paste slips when the value is typed into a hosting dashboard:
+    spaces, quotes around it, or the whole `DATABASE_URL=...` line pasted as the value."""
+    value = value.strip()
+    if value.upper().startswith("DATABASE_URL="):
+        value = value[len("DATABASE_URL="):].strip()
+    return value.strip('"').strip("'").strip()
+
+
 class Settings:
     def __init__(self) -> None:
         self.db_path = os.environ.get("SQUADSYNC_DB") or str(BACKEND_DIR / "data" / "squadsync.db")
         # mysql://user:password@host:3306/database?ssl=true  -> use MySQL. Empty -> the SQLite file above.
-        self.database_url = os.environ.get("DATABASE_URL", "").strip()
+        self.database_url = _clean_database_url(os.environ.get("DATABASE_URL", ""))
+        # Why DATABASE_URL was ignored, if it was. Shown by /api/health (never the value itself).
+        self.database_problem = ""
+        if self.database_url and not self.database_url.startswith("mysql://"):
+            self.database_problem = "DATABASE_URL is set but does not start with mysql:// , so SQLite is used"
+            self.database_url = ""
+        elif not self.database_url and any(k.strip().upper() == "DATABASE_URL" and k != "DATABASE_URL"
+                                           for k in os.environ):
+            self.database_problem = "The variable name must be exactly DATABASE_URL (capitals, no spaces)"
         self.demo_enabled = os.environ.get("SQUADSYNC_DEMO", "1") == "1"
         self.gemini_api_key = os.environ.get("GEMINI_API_KEY", "").strip()
         self.gemini_model = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-2.5-flash"
